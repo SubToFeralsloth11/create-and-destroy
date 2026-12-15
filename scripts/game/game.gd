@@ -140,6 +140,16 @@ func hit_entities(pos: Vector3, radius: float, force: float) -> void:
 		if is_instance_valid(v) and v.global_position.distance_to(pos) < radius + v.size_radius():
 			v.blast(pos, force)
 
+func hit_entities_line(a: Vector3, b: Vector3, radius: float, force: float) -> void:
+	var n := int(a.distance_to(b) / 8.0) + 1
+	for i in n + 1:
+		var p := a.lerp(b, float(i) / n)
+		if crowd:
+			crowd.blast(p, radius * 2.0, force)
+		for v in vehicles.duplicate():
+			if is_instance_valid(v) and v.global_position.distance_to(p) < radius + v.size_radius():
+				v.blast(p, force)
+
 func pull_entities(pos: Vector3, radius: float, force: float) -> void:
 	if crowd:
 		crowd.blast(pos, radius, -force)

@@ -114,6 +114,13 @@ func _p__process(dt: float) -> void:
 		if cars.size() < MAX:
 			_spawn(false)
 	var w: VoxelWorld = game.world
+	# bucket cars per lane so the "car ahead" check isn't all-pairs
+	var lanes := {}
+	for c in cars:
+		var key: int = (c.road * 2 + c.axis) * 2 + (1 if c.dir > 0 else 0)
+		if not lanes.has(key):
+			lanes[key] = []
+		lanes[key].append(c)
 	for k in range(cars.size() - 1, -1, -1):
 		var c: Dictionary = cars[k]
 		var n: MeshInstance3D = c.node
@@ -123,8 +130,8 @@ func _p__process(dt: float) -> void:
 			continue
 		# keep distance to the car ahead
 		var want: float = c.max
-		for o in cars:
-			if o == c or o.axis != c.axis or o.road != c.road or o.dir != c.dir:
+		for o in lanes[(c.road * 2 + c.axis) * 2 + (1 if c.dir > 0 else 0)]:
+			if o == c:
 				continue
 			var ahead: float = (o.s - c.s) * c.dir
 			if ahead > 0.0 and ahead < c.len * 0.5 + o.len * 0.5 + 4.0:

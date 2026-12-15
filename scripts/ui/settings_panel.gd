@@ -25,6 +25,7 @@ func setup(game: Node) -> void:
 	_check(gen, "Show FPS", "show_fps")
 	var gfx := _page(tabs, "GRAPHICS")
 	_slider(gfx, "View distance (m)", "view", 300.0, 1600.0, 50.0)
+	_slider(gfx, "Render scale (lower = faster)", "render_scale", 0.5, 1.0, 0.05)
 	_check(gfx, "Shadows", "shadows")
 	_check(gfx, "Ambient occlusion (SSAO)", "ssao")
 	_check(gfx, "Fullscreen", "fullscreen")

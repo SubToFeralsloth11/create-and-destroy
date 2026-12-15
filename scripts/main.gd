@@ -32,6 +32,9 @@ var _tip_t := 0.0
 var _cube: Control
 
 func _ready() -> void:
+	# Only physics bodies (player, cars) opt in to interpolation; everything
+	# else is animated per frame and must not be interpolated.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	get_tree().root.theme = UI.theme()
 	if "--bot" in OS.get_cmdline_user_args():
 		Save.reset_all()

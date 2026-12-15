@@ -33,6 +33,7 @@ var _rng := RandomNumberGenerator.new()
 var _zones: Array = []
 var _scream_cd := 0.0
 var _spawn_t := 0.0
+var _frame := 0
 
 func setup(g: Node) -> void:
 	game = g
@@ -202,16 +203,24 @@ func _p__process(dt: float) -> void:
 		if n < MAX:
 			_spawn_one(false)
 	var w: VoxelWorld = game.world
+	_frame += 1
 	var i := 0
 	while i < n:
-		if pos[i].distance_to(pp) > RANGE + 25.0:
+		var dist := pos[i].distance_to(pp)
+		if dist > RANGE + 25.0:
 			_remove(i)
 			continue
+		# distant walkers think every third frame (with 3x the time step)
+		var calm := state[i] == WALK or state[i] == FLEE
+		if calm and dist > 45.0 and (i + _frame) % 3 != 0:
+			i += 1
+			continue
+		var sdt := dt * 3.0 if calm and dist > 45.0 else dt
 		match state[i]:
 			WALK:
-				_walk(i, dt, w)
+				_walk(i, sdt, w)
 			FLEE:
-				_flee(i, dt, w)
+				_flee(i, sdt, w)
 			FLUNG:
 				_flung(i, dt, w)
 			DAZED:
@@ -220,7 +229,7 @@ func _p__process(dt: float) -> void:
 					state[i] = FLEE
 					timer[i] = 5.0
 					rot[i] = Vector3.ZERO
-		_draw(i, dt)
+		_draw(i, sdt)
 		i += 1
 	for part in _mm:
 		_mm[part].buffer = _buf[part]

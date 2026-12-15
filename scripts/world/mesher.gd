@@ -15,7 +15,9 @@ static func _solid() -> PackedByteArray:
 ## nb: 6 arrays for neighbours (-x, +x, -y, +y, -z, +z); empty = air.
 ## Returns [verts, normals, colors, indices, collision_faces] or [] if nothing visible.
 static func build(data: PackedByteArray, nb: Array, with_collision := true) -> Array:
-	if data.is_empty():
+	if data.size() != Vox.CS3:
+		if not data.is_empty():
+			push_error("mesher: chunk data has %d bytes" % data.size())
 		return []
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()

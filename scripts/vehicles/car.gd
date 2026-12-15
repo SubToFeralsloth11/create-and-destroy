@@ -71,6 +71,7 @@ func setup(g: Node, k: String, xform: Transform3D, col: Color) -> void:
 		add_child(w)
 		_wheels.append(w)
 		i += 1
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	global_transform = xform
 	game.add_vehicle(self)
 	freeze_mode = RigidBody3D.FREEZE_MODE_STATIC
@@ -106,7 +107,15 @@ func exit_point() -> Vector3:
 	var side: Vector3 = global_basis.x * (model.size.x * 0.5 + 1.0)
 	return global_position + side + Vector3(0, 0.5, 0)
 
+func _sync_interp() -> void:
+	## Interpolate only moving cars; hundreds of parked ones would cost frame time.
+	var want := Node.PHYSICS_INTERPOLATION_MODE_ON if not freeze and not sleeping else Node.PHYSICS_INTERPOLATION_MODE_OFF
+	if physics_interpolation_mode != want:
+		physics_interpolation_mode = want
+		reset_physics_interpolation()
+
 func _physics_process(dt: float) -> void:
+	_sync_interp()
 	if not Prof.on:
 		_p__physics_process(dt)
 		return
@@ -164,6 +173,7 @@ func _p__physics_process(dt: float) -> void:
 	# flip back over
 	if global_basis.y.y < 0.3 and linear_velocity.length() < 3.0 and Input.is_action_just_pressed("reload"):
 		global_transform = Transform3D(Basis(Vector3.UP, global_rotation.y), global_position + Vector3(0, 1.5, 0))
+		reset_physics_interpolation()
 	# ramming: punch through voxels at speed
 	var v := linear_velocity
 	if v.length() > 9.0 and _ram_cd <= 0.0:

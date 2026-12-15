@@ -119,6 +119,29 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 		"nuke":
 			_spawn("nuke", muzzle, dir * 30.0 + Vector3(0, 6, 0), r)
 			Sfx.play("throw", muzzle, 0.0, 0.7)
+		"rail":
+			_rail(muzzle, aim_from, aim_dir, d.range, r)
+		"cluster":
+			_spawn("cluster", muzzle, dir * d.speed + Vector3(0, 5.0, 0), r)
+			Sfx.play("throw", muzzle, 0.0, 0.8)
+		"drill":
+			_spawn("drill", muzzle + dir, dir * d.speed, r)
+			Sfx.play("rocket", muzzle, 0.0, 0.6)
+		"wreckball":
+			_spawn("ball", muzzle + dir * 3.0 + Vector3(0, 1.5, 0), dir * d.speed + Vector3(0, 6.0, 0), r)
+			Sfx.play("throw", muzzle, 2.0, 0.4)
+			game.shake(0.2)
+		"tornado":
+			var flat := Vector3(dir.x, 0, dir.z).normalized()
+			var at := target if target.distance_to(muzzle) < 60.0 else muzzle + flat * 25.0
+			at.y = game.world.ground_y(at.x, at.z, at.y + 4.0)
+			var tp := _spawn("tornado", at, flat * 7.0, r)
+			tp.sound = Sfx.loop_player("wind", tp.mi, 6.0)
+			game.banner("TORNADO!", "")
+		"lightning":
+			_storm(target, r)
+		"orbital":
+			_orbital(target, r)
 
 func _aim_point(from: Vector3, dir: Vector3, rng: float) -> Vector3:
 	var hit: Dictionary = game.world.raycast(from, dir, rng)
@@ -143,6 +166,11 @@ func _spawn(kind: String, pos: Vector3, vel: Vector3, r: float) -> Dictionary:
 		"bomb": bm.size = Vector3(0.5, 0.5, 1.4); col = Color(0.3, 0.32, 0.35)
 		"meteor": bm.size = Vector3(2.2, 2.2, 2.2); col = Color(1.0, 0.45, 0.1); e = 3.0
 		"nuke": bm.size = Vector3(0.5, 0.5, 0.8); col = Color(0.65, 0.85, 0.25); e = 1.5
+		"cluster": bm.size = Vector3(0.45, 0.45, 0.45); col = Color(0.94, 0.5, 0.69); e = 0.8
+		"bomblet": bm.size = Vector3(0.2, 0.2, 0.2); col = Color(1.0, 0.6, 0.3); e = 2.0
+		"drill": bm.size = Vector3(0.6, 0.6, 1.6); col = Color(0.77, 0.6, 0.42); e = 0.3
+		"ball": bm.size = Vector3(2.6, 2.6, 2.6); col = Color(0.36, 0.39, 0.42)
+		"tornado": bm.size = Vector3(2.0, 18.0, 2.0); col = Color(0.72, 0.68, 0.78)
 	mi.mesh = bm
 	mi.material_override = _glow_mat(col, e) if e > 0.0 else _glow_mat(col, 0.0)
 	mi.position = pos
@@ -179,9 +207,13 @@ func _step(p: Dictionary, dt: float) -> bool:
 		if kind == "blackhole":
 			return _blackhole_tick(p, dt)
 		return false
+	match kind:
+		"drill": return _drill_tick(p, dt)
+		"ball": return _ball_tick(p, dt)
+		"tornado": return _tornado_tick(p, dt)
 	var grav := 0.0
 	match kind:
-		"grenade", "c4", "nuke": grav = 22.0
+		"grenade", "c4", "nuke", "cluster", "bomblet": grav = 22.0
 		"bomb": grav = 14.0
 		"pellet": grav = 4.0
 		"meteor": grav = 0.0
@@ -224,6 +256,9 @@ func _step(p: Dictionary, dt: float) -> bool:
 			"nuke":
 				nuke(hp, p.r)
 				return true
+			"cluster":
+				_burst(hp + Vector3(0, 0.5, 0), p.r)
+				return true
 			_:
 				var big := kind == "meteor"
 				game.explode(hp, p.r, {"fx": "boom" if p.r > 1.5 else "pop", "big": big})
@@ -236,6 +271,9 @@ func _step(p: Dictionary, dt: float) -> bool:
 		p.mi.look_at(p.pos + v, Vector3.UP if absf(v.normalized().y) < 0.99 else Vector3.RIGHT)
 	if kind == "grenade":
 		return _fuse(p, 2.0)
+	if kind == "cluster" and p.t > 1.1:
+		_burst(p.pos, p.r)
+		return true
 	return p.t > (12.0 if kind != "blackhole" else 30.0) or p.pos.y < -20.0
 
 func _fuse(p: Dictionary, t: float) -> bool:
@@ -356,3 +394,164 @@ func _tracer(a: Vector3, b: Vector3) -> void:
 		mi.look_at(b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
 	mi.scale = Vector3(1, 1, len)
 	get_tree().create_timer(0.04).timeout.connect(mi.queue_free)
+
+# ---------------------------------------------------------------- new weapons
+
+func _rail(muzzle: Vector3, from: Vector3, dir: Vector3, rng: float, r: float) -> void:
+	## Piercing slug: carves every solid stretch along the line.
+	Sfx.play("blaster", muzzle, 4.0, 0.45)
+	game.shake(0.3)
+	var end := from + dir * rng
+	var carves := 0
+	var t := 1.0
+	while t < rng and carves < 40:
+		var p := from + dir * t
+		if game.world.is_solid_at(p):
+			game.explode(p, r, {"fx": "hit", "sound": ""})
+			carves += 1
+			t += r * 1.2
+		else:
+			t += 0.6
+	game.hit_entities_line(from, end, 1.5, 18.0)
+	var tr := _beam_flash(muzzle, end, Color(0.6, 1.0, 0.85), 0.25, 0.3)
+	tr.scale.x = 2.0
+
+func _burst(p: Vector3, r: float) -> void:
+	game.explode(p, r * 0.8, {"fx": "pop"})
+	for i in 10:
+		var v := Vector3(randf_range(-1, 1), randf_range(0.6, 1.4), randf_range(-1, 1)).normalized() * randf_range(9.0, 16.0)
+		_spawn("bomblet", p + Vector3(0, 0.4, 0), v, r)
+
+func _drill_tick(p: Dictionary, dt: float) -> bool:
+	p.pos += p.vel * dt
+	p.mi.position = p.pos
+	p.mi.rotate_object_local(Vector3.FORWARD, dt * 20.0)
+	p["acc"] = p.get("acc", 0.0) + dt
+	if p.acc > 0.1:
+		p.acc = 0.0
+		if game.world.is_solid_at(p.pos):
+			game.explode(p.pos, p.r, {"fx": "hit", "sound": "hammer" if randf() < 0.3 else ""})
+			game.shake(0.08)
+		game.hit_entities(p.pos, 2.0, 10.0)
+	if p.t > 4.0:
+		game.explode(p.pos, p.r * 2.2, {"fx": "boom"})
+		game.shake(0.5)
+		return true
+	return false
+
+func _ball_tick(p: Dictionary, dt: float) -> bool:
+	var v: Vector3 = p.vel
+	v.y -= 24.0 * dt
+	var w: VoxelWorld = game.world
+	var nxt: Vector3 = p.pos + v * dt
+	var hit: Dictionary = w.raycast(p.pos, v, v.length() * dt + p.r * 0.5)
+	if hit.hit:
+		var hp: Vector3 = hit.point
+		var n := Vector3(hit.normal)
+		if n == Vector3.ZERO:
+			n = Vector3.UP
+		var spd := v.length()
+		if spd > 6.0:
+			game.explode(hp, p.r * clampf(spd / 30.0, 0.5, 1.2), {"fx": "hit", "sound": "hammer"})
+			game.shake(clampf(spd / 60.0, 0.05, 0.4))
+		# smash through walls, bounce off the ground
+		if n.y > 0.5:
+			v.y = absf(v.y) * 0.35
+			v.x *= 0.97
+			v.z *= 0.97
+			nxt = Vector3(nxt.x, maxf(nxt.y, hp.y + p.r * 0.4), nxt.z)
+		else:
+			v *= 0.82
+	game.hit_entities(nxt, p.r + 1.0, v.length() * 0.6)
+	p.vel = v
+	p.pos = nxt
+	p.mi.position = nxt
+	p.mi.rotate(Vector3.UP.cross(v.normalized()).normalized() if Vector2(v.x, v.z).length() > 0.5 else Vector3.RIGHT, v.length() * dt / maxf(p.r * 0.4, 0.5))
+	return p.t > 9.0 or v.length() < 0.8 and p.t > 2.0 or p.pos.y < -10.0
+
+func _tornado_tick(p: Dictionary, dt: float) -> bool:
+	var w: VoxelWorld = game.world
+	# wander slowly
+	p.vel = p.vel.rotated(Vector3.UP, sin(p.t * 0.7) * dt * 0.6)
+	p.pos += p.vel * dt
+	p.pos.y = lerpf(p.pos.y, w.ground_y(p.pos.x, p.pos.z, p.pos.y + 10.0), clampf(dt * 3.0, 0.0, 1.0))
+	p.mi.position = p.pos + Vector3(0, 9.0, 0)
+	p.mi.rotate_y(dt * 9.0)
+	p.mi.scale = Vector3(1.0 + sin(p.t * 5.0) * 0.15, 1.0, 1.0 + cos(p.t * 4.0) * 0.15)
+	for i in 3:
+		var a: float = p.t * 6.0 + i * TAU / 3.0
+		var hgt := randf() * 20.0
+		var rad := 1.0 + hgt * 0.25
+		game.fx.puff(p.pos + Vector3(cos(a) * rad, hgt, sin(a) * rad), Vector3(-sin(a), 0.4, cos(a)) * 8.0, 2, randf_range(0.6, 1.6), 0.7)
+	p["acc"] = p.get("acc", 0.0) + dt
+	if p.acc > 0.18:
+		p.acc = 0.0
+		var hgt := randf_range(0.5, 22.0)
+		var a := randf() * TAU
+		var off := Vector3(cos(a), 0, sin(a)) * randf_range(0.0, 2.0 + hgt * 0.15)
+		game.explode(p.pos + off + Vector3(0, hgt, 0), p.r, {"fx": "suck", "sound": ""})
+		game.pull_entities(p.pos + Vector3(0, 3, 0), 14.0, 20.0)
+	if p.t > 12.0:
+		return true
+	return false
+
+func _storm(target: Vector3, r: float) -> void:
+	game.banner("THUNDER STORM", "")
+	game.env.flash_sky(1.5)
+	for i in 12:
+		var off := Vector3(randf_range(-22, 22), 0, randf_range(-22, 22)) if i > 0 else Vector3.ZERO
+		get_tree().create_timer(0.15 + i * 0.28 + randf() * 0.1).timeout.connect(func():
+			var top := target + off + Vector3(0, 160, 0)
+			var hit: Dictionary = game.world.raycast(top, Vector3.DOWN, 260.0)
+			var hp: Vector3 = hit.point if hit.hit else target + off
+			_bolt(top, hp)
+			game.explode(hp, r, {"fx": "boom"})
+			Sfx.play("blaster", hp, 6.0, 0.3)
+			game.flash_screen(0.25)
+			game.shake(0.3))
+
+func _bolt(a: Vector3, b: Vector3) -> void:
+	## Jagged lightning made of glowing segments.
+	var n := 8
+	var prev := a
+	for k in n:
+		var t := float(k + 1) / n
+		var p := a.lerp(b, t)
+		if k < n - 1:
+			p += Vector3(randf_range(-3, 3), 0, randf_range(-3, 3))
+		_beam_flash(prev, p, Color(0.75, 0.85, 1.0), 0.18, 0.5)
+		prev = p
+
+func _orbital(target: Vector3, r: float) -> void:
+	game.banner("ORBITAL STRIKE", "Targeting...")
+	Sfx.play("beep", null, 0.0, 0.8)
+	var marker := _beam_flash(target + Vector3(0, 100, 0), target, Color(0.2, 0.7, 1.0), 1.5, 0.4)
+	marker.scale.x = 0.5
+	get_tree().create_timer(1.6).timeout.connect(func():
+		Sfx.play("laser", null, 6.0, 0.5)
+		Sfx.play("boom_big", target, 6.0, 0.7)
+		game.flash_screen(0.6)
+		var beam := _beam_flash(target + Vector3(0, 160, 0), target + Vector3(0, -6, 0), Color(0.35, 0.8, 1.0), 2.6, 6.0)
+		beam.scale.x = r * 4.0
+		beam.scale.y = r * 4.0
+		for k in 14:
+			get_tree().create_timer(k * 0.14).timeout.connect(func():
+				var hgt := 60.0 - k * 4.8
+				game.explode(target + Vector3(0, hgt, 0), r, {"fx": "boom" if k % 3 == 0 else "laser", "sound": "boom" if k % 4 == 0 else ""})
+				game.shake(0.5)))
+
+func _beam_flash(a: Vector3, b: Vector3, col: Color, dur: float, e: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(0.15, 0.15, 1.0)
+	mi.mesh = bm
+	mi.material_override = _glow_mat(col, maxf(e, 3.0))
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	game.add_child(mi)
+	var len := a.distance_to(b)
+	mi.global_position = (a + b) * 0.5
+	if len > 0.01:
+		mi.look_at(b, Vector3.UP if absf((b - a).normalized().y) < 0.99 else Vector3.RIGHT)
+	mi.scale = Vector3(1, 1, len)
+	get_tree().create_timer(dur).timeout.connect(mi.queue_free)
+	return mi

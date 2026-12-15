@@ -51,13 +51,19 @@ func setup(g: Node, pos: Vector3) -> void:
 	_shape.shape = cap
 	_shape.position.y = 0.875
 	add_child(_shape)
+	# The body moves on physics ticks and is drawn interpolated between them;
+	# visuals and camera are top-level and placed from the interpolated transform.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_ON
 	model = ModelKit.Person.new(Vector4(1, 9, 13, 19))
+	model.top_level = true
+	model.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(model)
 	gun = MeshInstance3D.new()
 	model.arm_r.add_child(gun)
 	gun.position = Vector3(0, -0.5, 0.12)
 	rig = Node3D.new()
 	rig.top_level = true
+	rig.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(rig)
 	pitch_node = Node3D.new()
 	rig.add_child(pitch_node)
@@ -77,6 +83,7 @@ func setup(g: Node, pos: Vector3) -> void:
 	arm.add_child(cam)
 	cam.current = true
 	arsenal = Arsenal.new()
+	arsenal.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	add_child(arsenal)
 	arsenal.setup(g)
 	equip(Save.equipped if Save.level(Save.equipped) > 0 else "hammer")
@@ -135,6 +142,7 @@ func _p__physics_process(dt: float) -> void:
 		return
 	if position.y < -30.0:
 		position = game.safe_spawn()
+		reset_physics_interpolation()
 		velocity = Vector3.ZERO
 	var inp := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 	var basis_y := Basis(Vector3.UP, yaw)
@@ -291,8 +299,9 @@ func _p__process(dt: float) -> void:
 			enter_vehicle(v)
 			return
 	# camera
-	var eye := global_position + Vector3(0, 1.55 * titan_scale, 0)
-	rig.global_position = rig.global_position.lerp(eye, clampf(dt * 20.0, 0.0, 1.0)) if rig.global_position.distance_to(eye) < 3.0 * titan_scale else eye
+	var ip := get_global_transform_interpolated().origin
+	model.position = ip
+	rig.global_position = ip + Vector3(0, 1.55 * titan_scale, 0)
 	rig.rotation = Vector3(0, yaw, 0)
 	pitch_node.rotation = Vector3(pitch, 0, 0)
 	if first_person and titan_scale <= 1.0:
@@ -335,6 +344,8 @@ func _apply_shake(dt: float) -> void:
 	cam.v_offset = _rng.randf_range(-1, 1) * s * 0.5
 
 func shake(a: float) -> void:
+	if has_meta("noshake"):
+		return
 	shake_amt = clampf(maxf(shake_amt, a), 0.0, 1.4)
 
 # ---------------------------------------------------------------- vehicles
@@ -359,6 +370,9 @@ func exit_vehicle() -> void:
 	v.exit()
 	vehicle = null
 	global_position = p
+	reset_physics_interpolation()
+	model.position = p
+	rig.global_position = p + Vector3(0, 1.55, 0)
 	visible = true
 	velocity = Vector3.ZERO
 	# re-enable our capsule only after the teleport has reached the physics
@@ -377,7 +391,8 @@ func _vehicle_camera(dt: float) -> void:
 		if Vector2(f.x, f.z).length() > 0.3:
 			yaw = lerp_angle(yaw, atan2(-f.x, -f.z), clampf(dt * 2.5, 0.0, 1.0))
 	var dist: float = vehicle.cam_distance()
-	var target := t.global_position + Vector3(0, vehicle.cam_height(), 0)
+	var tp: Vector3 = t.get_global_transform_interpolated().origin if t is PhysicsBody3D else t.global_position
+	var target := tp + Vector3(0, vehicle.cam_height(), 0)
 	global_position = t.global_position
 	rig.global_position = rig.global_position.lerp(target, clampf(dt * 12.0, 0.0, 1.0))
 	rig.rotation = Vector3(0, yaw, 0)

@@ -22,6 +22,9 @@ func setup(w: VoxelWorld, quality: Dictionary) -> void:
 	sky_mat.ground_horizon_color = Color(0.72, 0.8, 0.86)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
+	# The sky is re-baked whenever its colours change; do it incrementally and small.
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	env = Environment.new()
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
@@ -53,7 +56,7 @@ func setup(w: VoxelWorld, quality: Dictionary) -> void:
 
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = quality.get("shadows", true)
-	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_max_distance = 90.0
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.0
@@ -68,16 +71,26 @@ func setup(w: VoxelWorld, quality: Dictionary) -> void:
 	_build_land()
 	_apply()
 
+var _sky_flash := 0.0
+
+func flash_sky(t: float) -> void:
+	_sky_flash = t
+
 func set_view_distance(d: float) -> void:
 	env.fog_depth_end = d
 	env.fog_depth_begin = d * 0.3
 
+var _applied_tod := -100.0
+
 func _process(dt: float) -> void:
 	if cycle:
 		time_of_day = fmod(time_of_day + dt * 24.0 / DAY_LENGTH, 24.0)
-	_apply()
+	# Re-light only when the time has visibly moved (sky re-bakes are costly).
+	if absf(time_of_day - _applied_tod) > 0.04 or _sky_flash > 0.0:
+		_apply()
 
 func _apply() -> void:
+	_applied_tod = time_of_day
 	# sun elevation: 6h sunrise, 18h sunset
 	var t := (time_of_day - 6.0) / 12.0 * PI
 	var elev := sin(t)
@@ -102,6 +115,14 @@ func _apply() -> void:
 	sky_mat.sun_angle_max = 30.0
 	env.fog_light_color = sky_mat.sky_horizon_color
 	env.ambient_light_energy = lerpf(0.35, 1.0, day)
+	if _sky_flash > 0.0:
+		_sky_flash -= get_process_delta_time()
+		if _sky_flash <= 0.0:
+			_applied_tod = -100.0   # restore normal colours next frame
+		var dark := clampf(_sky_flash, 0.0, 1.0) * 0.6
+		sky_mat.sky_top_color = sky_mat.sky_top_color.darkened(dark)
+		sky_mat.sky_horizon_color = sky_mat.sky_horizon_color.darkened(dark * 0.8)
+		sun.light_energy *= 1.0 - dark
 	env.glow_intensity = lerpf(0.4, 1.0, night)
 	if world:
 		world.night(night)

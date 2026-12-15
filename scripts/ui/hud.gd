@@ -160,10 +160,10 @@ func _build_challenges() -> void:
 
 func _build_hotbar() -> void:
 	hotbar = HBoxContainer.new()
-	hotbar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	hotbar.add_theme_constant_override("separation", 6)
-	hotbar.position = Vector2(-400, -96)
-	hotbar.size = Vector2(800, 80)
+	hotbar.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	hotbar.add_theme_constant_override("separation", 5)
+	hotbar.offset_top = -96
+	hotbar.offset_bottom = -16
 	hotbar.alignment = BoxContainer.ALIGNMENT_CENTER
 	hotbar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(hotbar)
@@ -280,7 +280,8 @@ func _hotbar() -> void:
 		var sel: bool = id == p.arsenal.weapon_id
 		var pc := PanelContainer.new()
 		pc.add_theme_stylebox_override("panel", UI.box(Color(0.08, 0.1, 0.13, 0.85) if not sel else Color(0.2, 0.12, 0.05, 0.92), UI.ACCENT if sel else UI.LINE, 3 if sel else 1, 8, 8))
-		pc.custom_minimum_size = Vector2(84 if sel else 70, 64)
+		var many := p.owned_weapons().size() > 12
+		pc.custom_minimum_size = Vector2((70 if sel else 54) if many else (84 if sel else 70), 64)
 		var v := VBoxContainer.new()
 		v.alignment = BoxContainer.ALIGNMENT_CENTER
 		pc.add_child(v)
@@ -288,11 +289,11 @@ func _hotbar() -> void:
 		sw.color = Color.html(d.color)
 		sw.custom_minimum_size = Vector2(0, 14)
 		v.add_child(sw)
-		var n := UI.label(d.short, 11, UI.FG if sel else UI.MUTED, UI.heavy())
+		var n := UI.label(d.short, 10 if many else 11, UI.FG if sel else UI.MUTED, UI.heavy())
 		n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		n.clip_text = true
 		v.add_child(n)
-		var kl := UI.label(str(k % 10) if k <= 10 else ("-" if k == 11 else "="), 11, UI.MUTED)
+		var kl := UI.label(str(k % 10) if k <= 10 else ("-" if k == 11 else ("=" if k == 12 else "Z")), 11, UI.MUTED)
 		kl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		v.add_child(kl)
 		pc.set_meta("id", id)

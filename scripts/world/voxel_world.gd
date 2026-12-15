@@ -17,7 +17,8 @@ class Chunk:
 	var key: Vector3i
 	var data := PackedByteArray()
 	var state := 0            # 0 new, 1 gen queued, 2 has data, 3 mesh queued
-	var version := 0
+	var version := 0          # bumps on any change that needs a remesh (incl. neighbours)
+	var dver := 0             # bumps only when this chunk's own voxel data changes
 	var meshed_version := -1
 	var dirty := false
 	var want_mesh := false
@@ -25,6 +26,7 @@ class Chunk:
 	var mi: MeshInstance3D
 	var faces := PackedVector3Array()
 	var body: StaticBody3D
+	var coll_dirty := false
 
 class Cell:
 	var idx := 0
@@ -372,6 +374,8 @@ func _neighbours(k: Vector3i) -> Array:
 func _job_far(i: int) -> void:
 	var t := Time.get_ticks_usec()
 	var arr := FarLod.build_cell(city, i % Vox.CELLS, i / Vox.CELLS)
+	if not arr.is_empty():
+		arr.append(_array_mesh(arr))
 	_mutex.lock()
 	stat_us[0] += Time.get_ticks_usec() - t
 	_results.append([0, i, arr])
@@ -388,6 +392,8 @@ func _job_gen(k: Vector3i) -> void:
 func _job_mesh(k: Vector3i, data: PackedByteArray, nb: Array, version: int) -> void:
 	var t := Time.get_ticks_usec()
 	var arr := Mesher.build(data, nb, true)
+	if not arr.is_empty():
+		arr.append(_array_mesh(arr))   # index 5: ready-made mesh
 	_mutex.lock()
 	stat_us[2] += Time.get_ticks_usec() - t
 	_results.append([2, k, arr, version])
@@ -426,7 +432,7 @@ func _apply_far(i: int, arr: Array) -> void:
 		return
 	var c := cells[i]
 	var mi := MeshInstance3D.new()
-	mi.mesh = _array_mesh(arr)
+	mi.mesh = arr[4]
 	mi.material_override = far_material
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	add_child(mi)
@@ -472,10 +478,15 @@ func _apply_mesh(k: Vector3i, arr: Array, version: int) -> void:
 			ch.mi.position = Vector3(k) * CHUNK_M
 			ch.mi.visible = k.y < cell.shown
 			cell.node.add_child(ch.mi)
-		ch.mi.mesh = _array_mesh(arr)
+		ch.mi.mesh = arr[5]
 		ch.faces = arr[4]
 		if ch.body:
-			_set_body(ch, true)
+			# near the player: rebuild collision now; further out: budgeted
+			var d := (Vector3(k) * CHUNK_M + Vector3.ONE * CHUNK_M * 0.5).distance_to(focus)
+			if d < CRITICAL_R + CHUNK_M:
+				_set_body(ch, true)
+			else:
+				ch.coll_dirty = true
 	ch.meshed_version = version
 
 func _cell_of(k: Vector3i) -> Cell:
@@ -511,7 +522,7 @@ func _update_collision() -> void:
 			continue
 		var c := Vector3(ch.key) * CHUNK_M + half
 		var d := maxf(Vector2(c.x - focus.x, c.z - focus.z).length() - CHUNK_M * 0.7, 0.0) + absf(c.y - focus.y) * 0.5
-		if d < COLL_R and ch.body == null and not ch.faces.is_empty():
+		if d < COLL_R and (ch.body == null or ch.coll_dirty) and not ch.faces.is_empty():
 			want.append([d, ch])
 		elif d > COLL_R + 24.0 and ch.body != null:
 			_set_body(ch, false)
@@ -522,6 +533,7 @@ func _update_collision() -> void:
 	for w in want:
 		if w[0] > CRITICAL_R and Time.get_ticks_msec() - t0 > 4:
 			return
+		w[1].coll_dirty = false
 		_set_body(w[1], true)
 
 func ensure_collision_now(p: Vector3, r: float) -> void:
@@ -596,6 +608,7 @@ func set_voxel(x: int, y: int, z: int, c: int) -> bool:
 	return true
 
 func _touched(k: Vector3i, local: Vector3i) -> void:
+	_bump_data(k)
 	_mark_dirty(k)
 	if local.x == 0: _mark_dirty(k + Vector3i(-1, 0, 0))
 	if local.x == 31: _mark_dirty(k + Vector3i(1, 0, 0))
@@ -722,8 +735,14 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 					_touched_range(k, lo, hi)
 	return {"removed": removed, "glass": glass, "ground": ground, "samples": samples, "buildings": bstats}
 
+func _bump_data(k: Vector3i) -> void:
+	var ch: Chunk = chunks.get(k)
+	if ch:
+		ch.dver += 1
+
 func _touched_range(k: Vector3i, lo: Vector3i, hi: Vector3i) -> void:
 	## Remesh k, plus only the neighbours whose shared face actually changed.
+	_bump_data(k)
 	_mark_dirty(k)
 	if lo.x == 0: _mark_dirty(k + Vector3i(-1, 0, 0))
 	if hi.x == 31: _mark_dirty(k + Vector3i(1, 0, 0))
@@ -733,6 +752,7 @@ func _touched_range(k: Vector3i, lo: Vector3i, hi: Vector3i) -> void:
 	if hi.z == 31: _mark_dirty(k + Vector3i(0, 0, 1))
 
 func _touched_box(k: Vector3i) -> void:
+	_bump_data(k)
 	_mark_dirty(k)
 	for d: Vector3i in _DIRS:
 		_mark_dirty(k + d)
@@ -817,7 +837,7 @@ func _process_clears() -> void:
 			_edit_pending[bid] = int(_edit_pending.get(bid, 0)) + 1
 		_jobs += 1
 		started += 1
-		_add_task(_job_edit.bind(op, k, ch.data, ch.version, bid))
+		_add_task(_job_edit.bind(op, k, ch.data, ch.dver, bid))
 
 func _job_edit(op: Array, k: Vector3i, src: PackedByteArray, version: int, bid: int) -> void:
 	var data := src.duplicate()   # packed arrays are shared by reference; never write the live chunk here
@@ -842,6 +862,8 @@ static func _cleared(data: PackedByteArray, k: Vector3i, mn: Vector3i, mx: Vecto
 	var x1 := mini(mx.x, bx + 32) - bx
 	var y1 := mini(mx.y, by + 32) - by
 	var z1 := mini(mx.z, bz + 32) - bz
+	if x1 <= x0 or y1 <= y0 or z1 <= z0:
+		return data
 	if x0 == 0 and z0 == 0 and x1 == 32 and z1 == 32:
 		if y0 == 0 and y1 == 32:
 			return PackedByteArray()
@@ -856,12 +878,15 @@ static func _cleared(data: PackedByteArray, k: Vector3i, mn: Vector3i, mx: Vecto
 	return data
 
 func _apply_edit(k: Vector3i, data: PackedByteArray, version: int, bid: int, op: Array) -> void:
+	if not data.is_empty() and data.size() != Vox.CS3:
+		push_error("edit produced %d bytes for %s op %s" % [data.size(), k, str(op.slice(0, 1))])
+		data = PackedByteArray()
 	if bid != 0:
 		_edit_pending[bid] = int(_edit_pending.get(bid, 1)) - 1
 	var ch: Chunk = chunks.get(k)
 	if ch == null:
 		return
-	if ch.version != version:
+	if ch.dver != version:
 		# edited meanwhile: redo on top of the fresh data
 		_clear_ops.push_front(op)
 		return

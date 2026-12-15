@@ -20,7 +20,7 @@ var equipped := "hammer"
 var tutorial_done := false
 var settings := {
 	"sensitivity": 1.0, "fov": 75.0, "master": 0.8, "sfx": 0.9, "music": 0.5,
-	"view": 900.0, "shadows": true, "ssao": false, "fullscreen": false, "show_fps": false,
+	"view": 900.0, "render_scale": 0.85, "shadows": true, "ssao": false, "fullscreen": false, "show_fps": false,
 	"first_person": false, "invert_y": false, "day_cycle": true,
 }
 
@@ -105,6 +105,9 @@ func apply_settings() -> void:
 		var i := AudioServer.get_bus_index(b)
 		if i >= 0:
 			AudioServer.set_bus_volume_db(i, linear_to_db(maxf(settings.sfx if b == "SFX" else settings.music, 0.0001)))
+	var vp := get_viewport()
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if settings.render_scale < 0.99 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = settings.render_scale
 	var fs: bool = settings.fullscreen
 	var want := DisplayServer.WINDOW_MODE_FULLSCREEN if fs else DisplayServer.WINDOW_MODE_WINDOWED
 	if DisplayServer.window_get_mode() != want and DisplayServer.get_name() != "headless":
