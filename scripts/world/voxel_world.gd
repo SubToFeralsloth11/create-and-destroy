@@ -1,0 +1,784 @@
+class_name VoxelWorld
+extends Node3D
+## Streams the voxel city around a focus point. Near cells get full voxel
+## chunks (generated + meshed on worker threads); everything else shows the
+## far LOD. Edited cells are pinned and stay loaded at full detail.
+
+const NEAR_R := 70.0          # metres: cells closer than this load full voxels
+const FAR_KEEP := 94.0        # metres: unpinned cells further than this unload
+const VERT_R := 28.0          # metres above the focus that load full voxels
+const COLL_R := 56.0          # metres: chunks closer than this get collision
+const CHUNK_M := Vox.CS * Vox.VS
+const APPLY_BUDGET_MS := 6
+var MAX_JOBS := maxi(OS.get_processor_count() - 1, 2) * 8   # queued tasks; the pool runs them on all cores
+
+class Chunk:
+	var key: Vector3i
+	var data := PackedByteArray()
+	var state := 0            # 0 new, 1 gen queued, 2 has data, 3 mesh queued
+	var version := 0
+	var meshed_version := -1
+	var dirty := false
+	var want_mesh := false
+	var urgent := false
+	var mi: MeshInstance3D
+	var faces := PackedVector3Array()
+	var body: StaticBody3D
+
+class Cell:
+	var idx := 0
+	var far: MeshInstance3D
+	var node: Node3D
+	var active := false
+	var pinned := false
+	var layers := 0           # chunk layers requested (from the ground up)
+	var shown := 0            # layers fully meshed and displayed (far LOD clipped below)
+	var top_layers := 1
+	var max_edit := -1
+	var keys: Array[Vector3i] = []
+
+var city: CityBuilder
+var material: ShaderMaterial
+var far_material: ShaderMaterial
+var chunks := {}
+var cells: Array[Cell] = []
+var focus := Vector3.ZERO
+
+var _mutex := Mutex.new()
+var _results: Array = []
+var _jobs := 0
+var _gen_queue: Array[Vector3i] = []
+var _gen_sorted := true
+var _mesh_q := {}            # keys waiting to be meshed
+var _far_queue: Array[int] = []
+var _far_done := 0
+var _tick := 0
+var _bld_cells := {}         # cell index -> Array[int] building ids
+var _clear_ops: Array = []   # [key, min, max, building_id]
+var _clear_done_cb: Callable
+
+signal building_cleared(id: int)
+
+var stat_jobs := [0, 0, 0]       # far, gen, mesh jobs finished
+var stat_us := [0, 0, 0]         # summed worker time per kind
+
+# ---------------------------------------------------------------- setup
+
+func setup(b: CityBuilder) -> void:
+	city = b
+	material = ShaderMaterial.new()
+	material.shader = load("res://scripts/world/chunk.gdshader")
+	far_material = ShaderMaterial.new()
+	far_material.shader = load("res://scripts/world/far.gdshader")
+	cells.resize(Vox.CELLS * Vox.CELLS)
+	for i in cells.size():
+		var c := Cell.new()
+		c.idx = i
+		c.top_layers = clampi((city.cell_top[i] + Vox.CS - 1) / Vox.CS, 1, Vox.CY)
+		c.node = Node3D.new()
+		add_child(c.node)
+		cells[i] = c
+		_far_queue.append(i)
+	for bl in city.buildings:
+		var mn: Vector3i = bl.min
+		var mx: Vector3i = bl.max
+		for cz in range(mn.z >> 7, ((mx.z - 1) >> 7) + 1):
+			for cx in range(mn.x >> 7, ((mx.x - 1) >> 7) + 1):
+				var k := cx + cz * Vox.CELLS
+				if not _bld_cells.has(k):
+					_bld_cells[k] = []
+				_bld_cells[k].append(bl.id)
+
+func far_progress() -> float:
+	return float(_far_done) / float(cells.size())
+
+func near_progress() -> float:
+	## Fraction of active cells whose requested layers are all displayed.
+	var want := 0
+	var ok := 0
+	for c in cells:
+		if c.active:
+			want += 1
+			if c.shown >= c.layers:
+				ok += 1
+	return 1.0 if want == 0 else float(ok) / want
+
+func night(v: float) -> void:
+	material.set_shader_parameter("night", v)
+	far_material.set_shader_parameter("night", v)
+
+func flash(v: float) -> void:
+	material.set_shader_parameter("flash", v)
+	far_material.set_shader_parameter("flash", v)
+
+# ---------------------------------------------------------------- per frame
+
+func _process(_dt: float) -> void:
+	if city == null:
+		return
+	_tick += 1
+	if _tick % 10 == 1:
+		_update_cells()
+	_dispatch()
+	_apply_results()
+	_process_clears()
+	if _tick % 6 == 3:
+		_update_collision()
+	if _tick % 120 == 7:
+		_cleanup()
+
+func _cell_dist(i: int) -> float:
+	var cx := (i % Vox.CELLS) * Vox.CELL
+	var cz := (i / Vox.CELLS) * Vox.CELL
+	var fx := focus.x / Vox.VS
+	var fz := focus.z / Vox.VS
+	var dx := maxf(maxf(cx - fx, fx - (cx + Vox.CELL)), 0.0)
+	var dz := maxf(maxf(cz - fz, fz - (cz + Vox.CELL)), 0.0)
+	return sqrt(dx * dx + dz * dz) * Vox.VS
+
+func _update_cells() -> void:
+	var fc := Vector2i(int(focus.x / Vox.VS) >> 7, int(focus.z / Vox.VS) >> 7)
+	var r := int(ceil(FAR_KEEP / (Vox.CELL * Vox.VS))) + 1
+	for cz in range(maxi(fc.y - r, 0), mini(fc.y + r + 1, Vox.CELLS)):
+		for cx in range(maxi(fc.x - r, 0), mini(fc.x + r + 1, Vox.CELLS)):
+			var i := cx + cz * Vox.CELLS
+			var d := _cell_dist(i)
+			var c := cells[i]
+			if not c.active and d < NEAR_R:
+				_activate(c)
+			elif c.active and not c.pinned and d > FAR_KEEP:
+				_deactivate(c)
+	# grow layers when the focus climbs, then check readiness
+	for c in cells:
+		if not c.active:
+			continue
+		var want := _desired_layers(c)
+		if want > c.layers:
+			_add_layers(c, want)
+		if c.shown < c.layers:
+			var all_ok := true
+			for k in c.keys:
+				var ch: Chunk = chunks.get(k)
+				if ch == null or ch.meshed_version < 0:
+					all_ok = false
+					break
+			if all_ok:
+				c.shown = c.layers
+				_refresh_cell_view(c)
+	if not _gen_sorted:
+		_sort_gen()
+
+func _desired_layers(c: Cell) -> int:
+	var want := ceili((focus.y + VERT_R) / CHUNK_M)
+	return clampi(maxi(want, c.max_edit + 1), 1, c.top_layers)
+
+func _refresh_cell_view(c: Cell) -> void:
+	## Near chunks show below `shown` layers; the far LOD is clipped above that.
+	for k in c.keys:
+		var ch: Chunk = chunks.get(k)
+		if ch and ch.mi:
+			ch.mi.visible = k.y < c.shown
+	if c.far:
+		c.far.visible = c.shown < c.top_layers
+		c.far.set_instance_shader_parameter("clip_y", c.shown * CHUNK_M - 0.01 if c.shown > 0 else -1000.0)
+
+func _activate(c: Cell) -> void:
+	c.active = true
+	c.layers = 0
+	c.shown = 0
+	c.keys.clear()
+	_add_layers(c, _desired_layers(c))
+
+func _add_layers(c: Cell, to: int) -> void:
+	var cx := c.idx % Vox.CELLS
+	var cz := c.idx / Vox.CELLS
+	for y in range(c.layers, to):
+		for z in 4:
+			for x in 4:
+				var k := Vector3i(cx * 4 + x, y, cz * 4 + z)
+				c.keys.append(k)
+				var ch := _get_chunk(k)
+				ch.want_mesh = true
+				if ch.state == 0:
+					_queue_gen(ch)
+				elif ch.state == 2:
+					_mesh_q[k] = true
+	c.layers = to
+
+func _deactivate(c: Cell) -> void:
+	c.active = false
+	for k in c.keys:
+		_free_chunk(k)
+	c.keys.clear()
+	c.layers = 0
+	c.shown = 0
+	_refresh_cell_view(c)
+
+func _free_chunk(k: Vector3i) -> void:
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		return
+	if ch.mi:
+		ch.mi.queue_free()
+	if ch.body:
+		ch.body.queue_free()
+	if ch.state == 1 or ch.state == 3:
+		# a job is in flight; keep the entry so the result can be dropped safely
+		ch.want_mesh = false
+		ch.mi = null
+		ch.body = null
+		ch.meshed_version = -1
+		return
+	chunks.erase(k)
+
+func _get_chunk(k: Vector3i) -> Chunk:
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		ch = Chunk.new()
+		ch.key = k
+		chunks[k] = ch
+	return ch
+
+func _queue_gen(ch: Chunk) -> void:
+	ch.state = 1
+	_gen_queue.append(ch.key)
+	_gen_sorted = false
+
+func _sort_gen() -> void:
+	## Farthest first, so pop_back() yields the nearest chunk.
+	var fv := focus / CHUNK_M
+	_gen_queue.sort_custom(func(a: Vector3i, b: Vector3i) -> bool:
+		return (Vector3(a) - fv).length_squared() > (Vector3(b) - fv).length_squared())
+	_gen_sorted = true
+
+# ---------------------------------------------------------------- jobs
+
+func _dispatch() -> void:
+	## Priority: edited chunks, then generation, then meshing (nearest first), then far LOD.
+	if _jobs < MAX_JOBS and not _mesh_q.is_empty():
+		var fv := focus / CHUNK_M
+		var cands: Array[Chunk] = []
+		var drop: Array[Vector3i] = []
+		for k: Vector3i in _mesh_q:
+			var ch: Chunk = chunks.get(k)
+			if ch == null or not ch.want_mesh:
+				drop.append(k)
+			elif ch.state == 2:
+				cands.append(ch)
+		for k in drop:
+			_mesh_q.erase(k)
+		cands.sort_custom(func(a: Chunk, b: Chunk) -> bool:
+			if a.urgent != b.urgent:
+				return a.urgent
+			return (Vector3(a.key) - fv).length_squared() < (Vector3(b.key) - fv).length_squared())
+		var started := 0
+		for ch in cands:
+			if _jobs >= MAX_JOBS or (not ch.urgent and started >= 2 and not _gen_queue.is_empty()):
+				break
+			var nb := _neighbours(ch.key)
+			if nb.is_empty():
+				continue
+			_mesh_q.erase(ch.key)
+			ch.state = 3
+			ch.dirty = false
+			ch.urgent = false
+			_jobs += 1
+			started += 1
+			WorkerThreadPool.add_task(_job_mesh.bind(ch.key, ch.data, nb, ch.version), true)
+	while _jobs < MAX_JOBS and not _gen_queue.is_empty():
+		var k: Vector3i = _gen_queue.pop_back()
+		var ch: Chunk = chunks.get(k)
+		if ch == null or ch.state != 1:
+			continue
+		_jobs += 1
+		WorkerThreadPool.add_task(_job_gen.bind(k), true)
+	while _jobs < MAX_JOBS and not _far_queue.is_empty():
+		var i: int = _far_queue.pop_back()
+		_jobs += 1
+		WorkerThreadPool.add_task(_job_far.bind(i), true)
+
+const _DIRS := [Vector3i(-1, 0, 0), Vector3i(1, 0, 0), Vector3i(0, -1, 0), Vector3i(0, 1, 0), Vector3i(0, 0, -1), Vector3i(0, 0, 1)]
+static var _EMPTY := PackedByteArray()
+
+func _neighbours(k: Vector3i) -> Array:
+	## Neighbour data for meshing, or [] if some neighbour is still generating.
+	var out := []
+	for d: Vector3i in _DIRS:
+		var n := k + d
+		if n.y < 0:
+			out.append(Mesher.SOLID_BELOW)
+			continue
+		if n.x < 0 or n.z < 0 or n.x >= Vox.CX or n.z >= Vox.CZ or n.y >= Vox.CY:
+			out.append(_EMPTY)
+			continue
+		var ch: Chunk = chunks.get(n)
+		if ch == null:
+			var ci := (n.x >> 2) + (n.z >> 2) * Vox.CELLS
+			if n.y * Vox.CS >= city.cell_top[ci]:
+				out.append(_EMPTY)
+				continue
+			ch = _get_chunk(n)
+			_queue_gen(ch)
+			return []
+		if ch.state == 0:
+			_queue_gen(ch)
+			return []
+		if ch.state == 1:
+			return []
+		out.append(ch.data)
+	return out
+
+func _job_far(i: int) -> void:
+	var t := Time.get_ticks_usec()
+	var arr := FarLod.build_cell(city, i % Vox.CELLS, i / Vox.CELLS)
+	_mutex.lock()
+	stat_us[0] += Time.get_ticks_usec() - t
+	_results.append([0, i, arr])
+	_mutex.unlock()
+
+func _job_gen(k: Vector3i) -> void:
+	var t := Time.get_ticks_usec()
+	var d := Raster.gen_chunk(city, k.x, k.y, k.z)
+	_mutex.lock()
+	stat_us[1] += Time.get_ticks_usec() - t
+	_results.append([1, k, d])
+	_mutex.unlock()
+
+func _job_mesh(k: Vector3i, data: PackedByteArray, nb: Array, version: int) -> void:
+	var t := Time.get_ticks_usec()
+	var arr := Mesher.build(data, nb, true)
+	_mutex.lock()
+	stat_us[2] += Time.get_ticks_usec() - t
+	_results.append([2, k, arr, version])
+	_mutex.unlock()
+
+func _apply_results() -> void:
+	var t0 := Time.get_ticks_msec()
+	while true:
+		_mutex.lock()
+		var r: Array = _results.pop_front() if not _results.is_empty() else []
+		_mutex.unlock()
+		if r.is_empty():
+			break
+		_jobs -= 1
+		stat_jobs[r[0]] += 1
+		match r[0]:
+			0:
+				_apply_far(r[1], r[2])
+			1:
+				var ch: Chunk = chunks.get(r[1])
+				if ch != null and ch.state == 1:
+					ch.data = r[2]
+					ch.state = 2
+					if ch.want_mesh:
+						_mesh_q[ch.key] = true
+			2:
+				_apply_mesh(r[1], r[2], r[3])
+		if Time.get_ticks_msec() - t0 > APPLY_BUDGET_MS:
+			break
+
+func _apply_far(i: int, arr: Array) -> void:
+	_far_done += 1
+	if arr.is_empty():
+		return
+	var c := cells[i]
+	var mi := MeshInstance3D.new()
+	mi.mesh = _array_mesh(arr)
+	mi.material_override = far_material
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(mi)
+	c.far = mi
+	_refresh_cell_view(c)
+
+func _array_mesh(arr: Array) -> ArrayMesh:
+	var a := []
+	a.resize(Mesh.ARRAY_MAX)
+	a[Mesh.ARRAY_VERTEX] = arr[0]
+	a[Mesh.ARRAY_NORMAL] = arr[1]
+	a[Mesh.ARRAY_COLOR] = arr[2]
+	a[Mesh.ARRAY_INDEX] = arr[3]
+	var m := ArrayMesh.new()
+	m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
+	return m
+
+func _apply_mesh(k: Vector3i, arr: Array, version: int) -> void:
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		return
+	if ch.state == 3:
+		ch.state = 2
+	if not ch.want_mesh:
+		if ch.mi == null and ch.body == null and not _cell_of(k).pinned:
+			chunks.erase(k)
+		return
+	if version != ch.version:
+		ch.dirty = true
+		ch.urgent = true
+		_mesh_q[k] = true
+	var cell := _cell_of(k)
+	if arr.is_empty():
+		if ch.mi:
+			ch.mi.queue_free()
+			ch.mi = null
+		ch.faces = PackedVector3Array()
+		_set_body(ch, false)
+	else:
+		if ch.mi == null:
+			ch.mi = MeshInstance3D.new()
+			ch.mi.material_override = material
+			ch.mi.position = Vector3(k) * CHUNK_M
+			ch.mi.visible = k.y < cell.shown
+			cell.node.add_child(ch.mi)
+		ch.mi.mesh = _array_mesh(arr)
+		ch.faces = arr[4]
+		if ch.body:
+			_set_body(ch, true)
+	ch.meshed_version = version
+
+func _cell_of(k: Vector3i) -> Cell:
+	return cells[(k.x >> 2) + (k.z >> 2) * Vox.CELLS]
+
+# ---------------------------------------------------------------- collision
+
+func _set_body(ch: Chunk, on: bool) -> void:
+	if not on or ch.faces.is_empty():
+		if ch.body:
+			ch.body.queue_free()
+			ch.body = null
+		return
+	if ch.body == null:
+		ch.body = StaticBody3D.new()
+		ch.body.collision_layer = 1
+		ch.body.collision_mask = 0
+		ch.body.position = Vector3(ch.key) * (Vox.CS * Vox.VS)
+		var cs := CollisionShape3D.new()
+		cs.shape = ConcavePolygonShape3D.new()
+		ch.body.add_child(cs)
+		add_child(ch.body)
+	var shape: ConcavePolygonShape3D = ch.body.get_child(0).shape
+	shape.set_faces(ch.faces)
+
+func _update_collision() -> void:
+	var t0 := Time.get_ticks_msec()
+	var half := Vector3.ONE * (Vox.CS * Vox.VS * 0.5)
+	for ch: Chunk in chunks.values():
+		if ch.mi == null and ch.body == null:
+			continue
+		var d := (Vector3(ch.key) * (Vox.CS * Vox.VS) + half - focus).length()
+		if d < COLL_R and ch.body == null and not ch.faces.is_empty():
+			_set_body(ch, true)
+			if Time.get_ticks_msec() - t0 > 4:
+				return
+		elif d > COLL_R + 24.0 and ch.body != null:
+			_set_body(ch, false)
+
+func ensure_collision_now(p: Vector3, r: float) -> void:
+	## Synchronously build collision around p (used when spawning / teleporting).
+	for ch: Chunk in chunks.values():
+		if ch.body == null and not ch.faces.is_empty():
+			var c := Vector3(ch.key) * (Vox.CS * Vox.VS) + Vector3.ONE * 4.0
+			if c.distance_to(p) < r:
+				_set_body(ch, true)
+
+func _cleanup() -> void:
+	var dead: Array[Vector3i] = []
+	for k: Vector3i in chunks:
+		var ch: Chunk = chunks[k]
+		if ch.want_mesh or ch.state == 1 or ch.state == 3 or ch.mi != null:
+			continue
+		var c := _cell_of(k)
+		if c.pinned or c.active:
+			continue
+		dead.append(k)
+	for k in dead:
+		chunks.erase(k)
+
+# ---------------------------------------------------------------- voxel access
+
+func _data_for(k: Vector3i, create: bool) -> Chunk:
+	## Chunk with generated data (synchronously generated if needed).
+	if k.x < 0 or k.y < 0 or k.z < 0 or k.x >= Vox.CX or k.y >= Vox.CY or k.z >= Vox.CZ:
+		return null
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		var ci := (k.x >> 2) + (k.z >> 2) * Vox.CELLS
+		if not create and k.y * Vox.CS >= city.cell_top[ci]:
+			return null
+		ch = _get_chunk(k)
+	if ch.state < 2 or ch.state == 1:
+		ch.data = Raster.gen_chunk(city, k.x, k.y, k.z)
+		ch.state = 2
+	return ch
+
+func get_voxel(x: int, y: int, z: int) -> int:
+	if y < 0:
+		return Pal.BEDROCK
+	if x < 0 or z < 0 or x >= Vox.WX or z >= Vox.WZ or y >= Vox.WY:
+		return 0
+	var ch := _data_for(Vector3i(x >> 5, y >> 5, z >> 5), false)
+	if ch == null or ch.data.is_empty():
+		return 0
+	return ch.data[(x & 31) | ((z & 31) << 5) | ((y & 31) << 10)]
+
+func is_solid_at(p: Vector3) -> bool:
+	return get_voxel(floori(p.x / Vox.VS), floori(p.y / Vox.VS), floori(p.z / Vox.VS)) != 0
+
+func set_voxel(x: int, y: int, z: int, c: int) -> bool:
+	if x < 0 or z < 0 or y < 1 or x >= Vox.WX or z >= Vox.WZ or y >= Vox.WY:
+		return false
+	var k := Vector3i(x >> 5, y >> 5, z >> 5)
+	var ch := _data_for(k, true)
+	if ch.data.is_empty():
+		if c == 0:
+			return false
+		ch.data.resize(Vox.CS3)
+	var i := (x & 31) | ((z & 31) << 5) | ((y & 31) << 10)
+	if ch.data[i] == c:
+		return false
+	ch.data[i] = c
+	_touched(k, Vector3i(x & 31, y & 31, z & 31))
+	return true
+
+func _touched(k: Vector3i, local: Vector3i) -> void:
+	_mark_dirty(k)
+	if local.x == 0: _mark_dirty(k + Vector3i(-1, 0, 0))
+	if local.x == 31: _mark_dirty(k + Vector3i(1, 0, 0))
+	if local.y == 0: _mark_dirty(k + Vector3i(0, -1, 0))
+	if local.y == 31: _mark_dirty(k + Vector3i(0, 1, 0))
+	if local.z == 0: _mark_dirty(k + Vector3i(0, 0, -1))
+	if local.z == 31: _mark_dirty(k + Vector3i(0, 0, 1))
+
+func _mark_dirty(k: Vector3i) -> void:
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		return
+	ch.version += 1
+	ch.dirty = true
+	ch.urgent = true
+	var c := _cell_of(k)
+	c.pinned = true
+	if k.y > c.max_edit:
+		c.max_edit = k.y
+		c.top_layers = maxi(c.top_layers, k.y + 1)
+	if not c.active:
+		_activate(c)
+	elif k.y >= c.layers:
+		_add_layers(c, k.y + 1)
+	if ch.want_mesh:
+		_mesh_q[k] = true
+
+# ---------------------------------------------------------------- destruction
+
+func buildings_near(mn: Vector3i, mx: Vector3i) -> Array[int]:
+	var out: Array[int] = []
+	for cz in range(maxi(mn.z >> 7, 0), mini((mx.z >> 7) + 1, Vox.CELLS)):
+		for cx in range(maxi(mn.x >> 7, 0), mini((mx.x >> 7) + 1, Vox.CELLS)):
+			for id: int in _bld_cells.get(cx + cz * Vox.CELLS, []):
+				if out.has(id):
+					continue
+				var b: Dictionary = city.buildings[id - 1]
+				var bmn: Vector3i = b.min
+				var bmx: Vector3i = b.max
+				if bmx.x > mn.x and bmn.x <= mx.x and bmx.y > mn.y and bmn.y <= mx.y and bmx.z > mn.z and bmn.z <= mx.z:
+					out.append(id)
+	return out
+
+func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictionary:
+	## Removes voxels in a sphere (radius in metres, scaled per material strength).
+	## Returns {removed, glass, samples: [[Vector3, Color]], buildings: {id: [total, base]}}
+	var cv := center / Vox.VS
+	var r := radius / Vox.VS
+	var rr := r * 1.5 # glass reaches further
+	var mn := Vector3i(floori(cv.x - rr), maxi(floori(cv.y - rr), 1), floori(cv.z - rr))
+	var mx := Vector3i(ceili(cv.x + rr), ceili(cv.y + rr), ceili(cv.z + rr))
+	var blds := buildings_near(mn, mx)
+	var bstats := {}
+	var removed := 0
+	var glass := 0
+	var samples := []
+	var strength := Pal.STRENGTH
+	var srgb := Pal.SRGB
+	var vol := (2 * rr) * (2 * rr) * (2 * rr)
+	var every := maxi(int(vol * 0.5 / max_samples), 1)
+	for ky in range(mn.y >> 5, (mx.y >> 5) + 1):
+		for kz in range(mn.z >> 5, (mx.z >> 5) + 1):
+			for kx in range(mn.x >> 5, (mx.x >> 5) + 1):
+				var k := Vector3i(kx, ky, kz)
+				var ch := _data_for(k, false)
+				if ch == null or ch.data.is_empty():
+					continue
+				var data := ch.data
+				var changed := false
+				var bx := kx << 5
+				var by := ky << 5
+				var bz := kz << 5
+				for y in range(maxi(mn.y, by), mini(mx.y, by + 32)):
+					var dy := y + 0.5 - cv.y
+					for z in range(maxi(mn.z, bz), mini(mx.z, bz + 32)):
+						var dz := z + 0.5 - cv.z
+						var dyz := dy * dy + dz * dz
+						if dyz > rr * rr:
+							continue
+						var row := ((y - by) << 10) | ((z - bz) << 5)
+						for x in range(maxi(mn.x, bx), mini(mx.x, bx + 32)):
+							var i := row | (x - bx)
+							var v := data[i]
+							if v == 0:
+								continue
+							var dx := x + 0.5 - cv.x
+							var lim := r * strength[v]
+							if dx * dx + dyz > lim * lim:
+								continue
+							data[i] = 0
+							changed = true
+							removed += 1
+							if Pal.is_glass(v):
+								glass += 1
+							if removed % every == 0 and samples.size() < max_samples:
+								samples.append([Vector3(x + 0.5, y + 0.5, z + 0.5) * Vox.VS, srgb[v]])
+							for id in blds:
+								var b: Dictionary = city.buildings[id - 1]
+								var bmn: Vector3i = b.min
+								var bmx: Vector3i = b.max
+								if x >= bmn.x and x < bmx.x and y >= bmn.y and y < bmx.y and z >= bmn.z and z < bmx.z:
+									var st: Array = bstats.get(id, [0, 0])
+									st[0] += 1
+									if y < bmn.y + 16:
+										st[1] += 1
+									bstats[id] = st
+									break
+				if changed:
+					ch.data = data
+					_touched_box(k)
+	return {"removed": removed, "glass": glass, "samples": samples, "buildings": bstats}
+
+func _touched_box(k: Vector3i) -> void:
+	_mark_dirty(k)
+	for d: Vector3i in _DIRS:
+		_mark_dirty(k + d)
+
+func fill_sphere(center: Vector3, radius: float, c: int) -> void:
+	## Creator tool: add a ball of voxels.
+	var cv := center / Vox.VS
+	var r := radius / Vox.VS
+	for y in range(floori(cv.y - r), ceili(cv.y + r)):
+		for z in range(floori(cv.z - r), ceili(cv.z + r)):
+			for x in range(floori(cv.x - r), ceili(cv.x + r)):
+				var d := Vector3(x + 0.5, y + 0.5, z + 0.5) - cv
+				if d.length_squared() <= r * r and get_voxel(x, y, z) == 0:
+					set_voxel(x, y, z, c)
+
+func stamp(shape: int, fill: int, x: int, y: int, z: int, w: int, h: int, d: int, c: int, c2 := 0, param := 0) -> void:
+	## Rasterise one prim straight into the live world (rubble, player builds).
+	var x1 := mini(x + w, Vox.WX)
+	var y1 := mini(y + h, Vox.WY)
+	var z1 := mini(z + d, Vox.WZ)
+	x = maxi(x, 0); y = maxi(y, 1); z = maxi(z, 0)
+	for ky in range(y >> 5, ((y1 - 1) >> 5) + 1):
+		for kz in range(z >> 5, ((z1 - 1) >> 5) + 1):
+			for kx in range(x >> 5, ((x1 - 1) >> 5) + 1):
+				var k := Vector3i(kx, ky, kz)
+				var ch := _data_for(k, true)
+				if ch == null:
+					continue
+				if ch.data.is_empty():
+					if fill == Vox.F_AIR:
+						continue
+					ch.data.resize(Vox.CS3)
+				var data := ch.data
+				Raster._raster(data, kx << 5, ky << 5, kz << 5, x, y, z, x1, y1, z1, shape, fill, c, c2, param)
+				ch.data = data
+				_touched_box(k)
+
+func clear_building(id: int) -> void:
+	## Queue removal of every voxel inside a building's bounds (spread over frames).
+	var b: Dictionary = city.buildings[id - 1]
+	var mn: Vector3i = b.min
+	var mx: Vector3i = b.max
+	for ky in range(mn.y >> 5, ((mx.y - 1) >> 5) + 1):
+		for kz in range(mn.z >> 5, ((mx.z - 1) >> 5) + 1):
+			for kx in range(mn.x >> 5, ((mx.x - 1) >> 5) + 1):
+				_clear_ops.append([Vector3i(kx, ky, kz), mn, mx, id])
+	_clear_ops.append([null, mn, mx, id])
+
+func _process_clears() -> void:
+	var t0 := Time.get_ticks_msec()
+	while not _clear_ops.is_empty() and Time.get_ticks_msec() - t0 < 4:
+		var op: Array = _clear_ops.pop_front()
+		if op[0] == null:
+			building_cleared.emit(op[3])
+			continue
+		var k: Vector3i = op[0]
+		var mn: Vector3i = op[1]
+		var mx: Vector3i = op[2]
+		var ch := _data_for(k, false)
+		if ch == null or ch.data.is_empty():
+			continue
+		var bx := k.x << 5
+		var by := k.y << 5
+		var bz := k.z << 5
+		var x0 := maxi(mn.x, bx) - bx
+		var y0 := maxi(mn.y, by) - by
+		var z0 := maxi(mn.z, bz) - bz
+		var x1 := mini(mx.x, bx + 32) - bx
+		var y1 := mini(mx.y, by + 32) - by
+		var z1 := mini(mx.z, bz + 32) - bz
+		if x0 == 0 and y0 == 0 and z0 == 0 and x1 == 32 and y1 == 32 and z1 == 32:
+			ch.data = PackedByteArray()
+		else:
+			var data := ch.data
+			for y in range(y0, y1):
+				for z in range(z0, z1):
+					var row := (y << 10) | (z << 5)
+					for x in range(x0, x1):
+						data[row | x] = 0
+			ch.data = data
+		_touched_box(k)
+
+# ---------------------------------------------------------------- queries
+
+func raycast(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
+	## Voxel DDA. Returns {hit, voxel: Vector3i, normal: Vector3i, point, dist, color}.
+	dir = dir.normalized()
+	var p := origin / Vox.VS
+	var v := Vector3i(floori(p.x), floori(p.y), floori(p.z))
+	var step := Vector3i(signi(int(signf(dir.x))), signi(int(signf(dir.y))), signi(int(signf(dir.z))))
+	var inv := Vector3(1.0 / dir.x if dir.x != 0 else INF, 1.0 / dir.y if dir.y != 0 else INF, 1.0 / dir.z if dir.z != 0 else INF)
+	var tmax := Vector3(
+		((v.x + (1 if step.x > 0 else 0)) - p.x) * inv.x if dir.x != 0 else INF,
+		((v.y + (1 if step.y > 0 else 0)) - p.y) * inv.y if dir.y != 0 else INF,
+		((v.z + (1 if step.z > 0 else 0)) - p.z) * inv.z if dir.z != 0 else INF)
+	var tdelta := Vector3(absf(inv.x), absf(inv.y), absf(inv.z))
+	var maxv := max_dist / Vox.VS
+	var t := 0.0
+	var n := Vector3i.ZERO
+	while t <= maxv:
+		if v.y < 0:
+			return {"hit": true, "voxel": v, "normal": n, "point": (p + dir * t) * Vox.VS, "dist": t * Vox.VS, "color": Pal.BEDROCK}
+		if v.y < Vox.WY:
+			var c := get_voxel(v.x, v.y, v.z)
+			if c != 0:
+				return {"hit": true, "voxel": v, "normal": n, "point": (p + dir * t) * Vox.VS, "dist": t * Vox.VS, "color": c}
+		elif dir.y >= 0:
+			break
+		if tmax.x < tmax.y and tmax.x < tmax.z:
+			t = tmax.x; tmax.x += tdelta.x; v.x += step.x; n = Vector3i(-step.x, 0, 0)
+		elif tmax.y < tmax.z:
+			t = tmax.y; tmax.y += tdelta.y; v.y += step.y; n = Vector3i(0, -step.y, 0)
+		else:
+			t = tmax.z; tmax.z += tdelta.z; v.z += step.z; n = Vector3i(0, 0, -step.z)
+	return {"hit": false}
+
+func ground_y(x: float, z: float, from_y: float) -> float:
+	## Height (metres) of the first solid surface at or below from_y.
+	var vx := floori(x / Vox.VS)
+	var vz := floori(z / Vox.VS)
+	var vy := mini(floori(from_y / Vox.VS), Vox.WY - 1)
+	while vy >= 0:
+		if get_voxel(vx, vy, vz) != 0:
+			return (vy + 1) * Vox.VS
+		vy -= 1
+	return 0.0
+
+func in_water(p: Vector3) -> bool:
+	return p.x / Vox.VS >= city.water_x and p.y < Vox.WATER_Y * Vox.VS

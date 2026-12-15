@@ -53,6 +53,8 @@ static func build(data: PackedByteArray, nb: Array, with_collision := true) -> A
 			for x in 32:
 				var i := row | x
 				var v := data[i]
+				if v == 0 and ru_c == 0 and rd_c == 0 and rf_c == 0 and rb_c == 0 and rnx_c[x] == 0 and rpx_c[x] == 0:
+					continue
 				var fu := 0
 				var fd := 0
 				var ff := 0

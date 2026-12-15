@@ -74,6 +74,18 @@ static func _raster(data: PackedByteArray, X0: int, Y0: int, Z0: int,
 					data[row | (x - X0)] = val
 				continue
 			var lz := z - pz0
+			if fill == Vox.F_FACADE and shape == Vox.SH_BOX and lz >= 2 and lz < d - 2:
+				# only the two-voxel x shells carry windows; fill the middle directly
+				var m0 := maxi(ax0, px0 + 2)
+				var m1 := mini(ax1, px1 - 2)
+				for x in range(m0, m1):
+					data[row | (x - X0)] = c
+				if m1 > m0:
+					for x in range(ax0, m0):
+						data[row | (x - X0)] = _facade_val(x - px0, ly, lz, w, d, px0, pz0, c, c2, fh, ws, ww, sill, wh, lit)
+					for x in range(m1, ax1):
+						data[row | (x - X0)] = _facade_val(x - px0, ly, lz, w, d, px0, pz0, c, c2, fh, ws, ww, sill, wh, lit)
+					continue
 			for x in range(ax0, ax1):
 				var lx := x - px0
 				# ---- shape test
@@ -128,25 +140,7 @@ static func _raster(data: PackedByteArray, X0: int, Y0: int, Z0: int,
 					Vox.F_AIR:
 						v = 0
 					Vox.F_FACADE:
-						var on_x := lx < 2 or lx >= w - 2
-						var on_z := lz < 2 or lz >= d - 2
-						if (on_x or on_z) and fh > 0 and ws > 0:
-							var u := lz if on_x else lx
-							var span := d if on_x else w
-							if on_x and on_z:
-								pass
-							elif u >= 2 and u < span - 2:
-								var fy := ly % fh
-								var cu := (u - 2) % ws
-								var off := (ws - ww) >> 1
-								if fy >= sill and fy < sill + wh and cu >= off and cu < off + ww:
-									v = c2
-									if lit > 0:
-										var side := 0 if on_x else 1
-										if lx >= w - 2 or lz >= d - 2:
-											side += 2
-										if (Vox.h3((u - 2) / ws + px0, ly / fh, side + pz0 * 7) & 15) < lit:
-											v = Pal.WIN_LIT
+						v = _facade_val(lx, ly, lz, w, d, px0, pz0, c, c2, fh, ws, ww, sill, wh, lit)
 					Vox.F_BANDS:
 						if band_t > 0 and (ly % band_t) >= band_a:
 							v = c2
@@ -165,3 +159,27 @@ static func _raster(data: PackedByteArray, X0: int, Y0: int, Z0: int,
 				if v == 0 and fill == Vox.F_NOISE:
 					continue # noise with AIR as c2/c leaves existing voxels alone
 				data[row | (x - X0)] = v
+
+static func _facade_val(lx: int, ly: int, lz: int, w: int, d: int, px0: int, pz0: int, c: int, c2: int,
+		fh: int, ws: int, ww: int, sill: int, wh: int, lit: int) -> int:
+	## Wall or window colour for a voxel of an F_FACADE box (windows on the 2-voxel shell).
+	var on_x := lx < 2 or lx >= w - 2
+	var on_z := lz < 2 or lz >= d - 2
+	if not (on_x or on_z) or fh <= 0 or ws <= 0 or (on_x and on_z):
+		return c
+	var u := lz if on_x else lx
+	var span := d if on_x else w
+	if u < 2 or u >= span - 2:
+		return c
+	var fy := ly % fh
+	var cu := (u - 2) % ws
+	var off := (ws - ww) >> 1
+	if fy < sill or fy >= sill + wh or cu < off or cu >= off + ww:
+		return c
+	if lit > 0:
+		var side := 0 if on_x else 1
+		if lx >= w - 2 or lz >= d - 2:
+			side += 2
+		if (Vox.h3((u - 2) / ws + px0, ly / fh, side + pz0 * 7) & 15) < lit:
+			return Pal.WIN_LIT
+	return c2

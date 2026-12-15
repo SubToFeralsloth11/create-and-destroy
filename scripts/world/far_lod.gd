@@ -5,7 +5,7 @@ class_name FarLod
 
 const LOW_TOP := Vox.WALK + 10      # prims whose top is at or below this go to the heightmap
 const MIN_VOL := 200                 # tall prims smaller than this are skipped
-const STEP := 2                      # heightmap sample size in voxels
+const STEP := 4                      # heightmap sample size in voxels (1 m)
 const N := Vox.CELL / STEP           # samples per cell side
 
 static func build_cell(b: CityBuilder, cx: int, cz: int) -> Array:
@@ -18,15 +18,17 @@ static func build_cell(b: CityBuilder, cx: int, cz: int) -> Array:
 	var top := PackedInt32Array(); top.resize(N * N)
 	var col := PackedInt32Array(); col.resize(N * N)
 	var prims := b.prims
+	var items := b.cell_items
 	var c := cx + cz * Vox.CELLS
 	for k in range(b.cell_start[c], b.cell_start[c + 1]):
-		var pi: int = b.cell_items[k]
+		var pi: int = items[k]
 		var o := pi * CityBuilder.STRIDE
 		var y1: int = prims[o + 4]
 		var pat: int = prims[o + 8]
 		var fill := pat >> 4
 		if y1 <= LOW_TOP:
-			_low(prims, o, X0, Z0, top, col)
+			if y1 > 14 or fill == Vox.F_AIR:   # deep ground layers are always covered
+				_low(prims, o, X0, Z0, top, col)
 		elif fill != Vox.F_AIR:
 			var vol: int = (prims[o + 3] - prims[o]) * (y1 - prims[o + 1]) * (prims[o + 5] - prims[o + 2])
 			if vol >= MIN_VOL:
