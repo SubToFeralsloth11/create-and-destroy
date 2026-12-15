@@ -4,12 +4,14 @@ extends Node3D
 ## smoke puffs, flash lights, shockwaves and collapse dust. All particles are
 ## simulated here and drawn with two MultiMeshes.
 
-const MAX_DEBRIS := 2600
+const MAX_DEBRIS := 1800
 const MAX_PUFFS := 900
 
 var world: VoxelWorld
 var _deb_mm: MultiMesh
 var _puff_mm: MultiMesh
+var _dbuf := PackedFloat32Array()
+var _pbuf := PackedFloat32Array()
 # debris state
 var _dp := PackedVector3Array()
 var _dv := PackedVector3Array()
@@ -41,6 +43,8 @@ func setup(w: VoxelWorld) -> void:
 	cube.size = Vector3.ONE
 	_deb_mm = _make_mm(cube, MAX_DEBRIS)
 	_puff_mm = _make_mm(cube, MAX_PUFFS)
+	_dbuf.resize(MAX_DEBRIS * 16)
+	_pbuf.resize(MAX_PUFFS * 16)
 	for a in [_dp, _dv, _dr]:
 		a.resize(MAX_DEBRIS)
 	for a in [_da, _dl, _ds]:
@@ -127,7 +131,8 @@ func explosion(p: Vector3, radius: float, big := false) -> void:
 	for i in mini(n, 30):
 		var d := Vector3(_rng.randf_range(-1, 1), _rng.randf_range(0.1, 1), _rng.randf_range(-1, 1)).normalized()
 		puff(p, d * _rng.randf_range(10.0, 25.0), 3, 0.12, _rng.randf_range(0.3, 0.8))
-	flash_light(p, radius * 5.0, 10.0 if big else 6.0, 0.35 if not big else 0.8)
+	if radius >= 1.5:
+		flash_light(p, radius * 3.0, 10.0 if big else 6.0, 0.3 if not big else 0.8)
 	if radius >= 2.5:
 		ring(p, radius * (5.0 if big else 2.6), 0.5 if not big else 1.2)
 
@@ -140,7 +145,7 @@ func dust(p: Vector3, area: Vector3, n: int) -> void:
 
 func flash_light(p: Vector3, rng: float, energy: float, dur: float) -> void:
 	var l: OmniLight3D
-	if _lights.size() >= 6:
+	if _lights.size() >= 3:
 		l = _lights.pop_front()
 	else:
 		l = OmniLight3D.new()
@@ -148,7 +153,7 @@ func flash_light(p: Vector3, rng: float, energy: float, dur: float) -> void:
 		add_child(l)
 	_lights.append(l)
 	l.position = p
-	l.omni_range = minf(rng, 60.0)
+	l.omni_range = minf(rng, 28.0)
 	l.light_color = Color(1.0, 0.65, 0.3)
 	l.light_energy = energy
 	l.set_meta("t", dur)
@@ -177,6 +182,14 @@ func ring(p: Vector3, radius: float, dur: float) -> void:
 # ---------------------------------------------------------------- simulation
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("fx", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	dt = minf(dt, 0.05)
 	_sim_debris(dt)
 	_sim_puffs(dt)
@@ -203,13 +216,18 @@ func _process(dt: float) -> void:
 func _sim_debris(dt: float) -> void:
 	var g := Vector3(0, -22.0, 0)
 	var i := 0
+	var swapped := -1
 	while i < _dn:
 		_dl[i] -= dt
 		if _dl[i] <= 0.0:
 			_dn -= 1
 			_dp[i] = _dp[_dn]; _dv[i] = _dv[_dn]; _dr[i] = _dr[_dn]; _da[i] = _da[_dn]
 			_dl[i] = _dl[_dn]; _ds[i] = _ds[_dn]; _dc[i] = _dc[_dn]; _drest[i] = _drest[_dn]
+			swapped = i
 			continue
+		if _drest[i] == 1 and _dl[i] > 0.5 and i != swapped:
+			i += 1
+			continue   # resting and not shrinking yet: transform unchanged
 		if _drest[i] == 0:
 			var v := _dv[i] + g * dt
 			var p := _dp[i]
@@ -241,9 +259,10 @@ func _sim_debris(dt: float) -> void:
 		var s := _ds[i] * clampf(_dl[i] * 2.0, 0.0, 1.0)
 		var ax := _dr[i]
 		var basis := Basis(ax.normalized(), _da[i]).scaled(Vector3(s, s, s)) if ax.length_squared() > 0.001 else Basis.from_scale(Vector3(s, s, s))
-		_deb_mm.set_instance_transform(i, Transform3D(basis, _dp[i]))
-		_deb_mm.set_instance_color(i, _dc[i])
+		MMBuf.put(_dbuf, i * 16, Transform3D(basis, _dp[i]))
+		MMBuf.put4(_dbuf, i * 16 + 12, _dc[i])
 		i += 1
+	_deb_mm.buffer = _dbuf
 	_deb_mm.visible_instance_count = _dn
 
 const FIRE_COLS := [Color(1.0, 0.95, 0.5, 1.6), Color(1.0, 0.55, 0.12, 1.0), Color(0.45, 0.2, 0.1, 0.2)]
@@ -282,7 +301,8 @@ func _sim_puffs(dt: float) -> void:
 			_:
 				s = _ps[i] * (1.0 - f)
 				col = Color(1.0, 0.8, 0.3, 3.0)
-		_puff_mm.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3(s, s, s)).rotated(Vector3.UP, f * 2.0 + i), _pp[i]))
-		_puff_mm.set_instance_color(i, col)
+		MMBuf.put(_pbuf, i * 16, Transform3D(Basis.from_scale(Vector3(s, s, s)).rotated(Vector3.UP, f * 2.0 + i), _pp[i]))
+		MMBuf.put4(_pbuf, i * 16 + 12, col)
 		i += 1
+	_puff_mm.buffer = _pbuf
 	_puff_mm.visible_instance_count = _pn

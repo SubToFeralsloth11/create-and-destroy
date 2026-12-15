@@ -31,6 +31,7 @@ var creating := false
 var build_color := 0
 var build_size := 2
 var shake_amt := 0.0
+var _look_t := 0.0   # seconds since the mouse last moved (vehicle camera auto-follow)
 var _shape: CollisionShape3D
 var _jet_snd: AudioStreamPlayer3D
 var _prev_on_floor := true
@@ -119,8 +120,17 @@ func _unhandled_input(e: InputEvent) -> void:
 		yaw -= e.relative.x * s
 		pitch -= e.relative.y * s * (-1.0 if Save.settings.invert_y else 1.0)
 		pitch = clampf(pitch, -1.45, 1.3)
+		_look_t = 0.0
 
 func _physics_process(dt: float) -> void:
+	if not Prof.on:
+		_p__physics_process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__physics_process(dt)
+	Prof.add("player_phys", Time.get_ticks_usec() - _t)
+
+func _p__physics_process(dt: float) -> void:
 	if vehicle != null:
 		return
 	if position.y < -30.0:
@@ -242,6 +252,14 @@ func _set_titan(on: bool) -> void:
 		position.y += 0.5
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("player", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	if game == null or game.paused:
 		return
 	if Input.is_action_just_pressed("camera"):
@@ -353,6 +371,11 @@ func exit_vehicle() -> void:
 
 func _vehicle_camera(dt: float) -> void:
 	var t: Node3D = vehicle
+	_look_t += dt
+	if _look_t > 1.2 and not (vehicle is Aircraft):
+		var f := t.global_basis.z
+		if Vector2(f.x, f.z).length() > 0.3:
+			yaw = lerp_angle(yaw, atan2(-f.x, -f.z), clampf(dt * 2.5, 0.0, 1.0))
 	var dist: float = vehicle.cam_distance()
 	var target := t.global_position + Vector3(0, vehicle.cam_height(), 0)
 	global_position = t.global_position

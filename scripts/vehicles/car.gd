@@ -43,6 +43,7 @@ func setup(g: Node, k: String, xform: Transform3D, col: Color) -> void:
 	add_child(cs)
 	body_mi = ModelKit.mesh_instance(model.body)
 	body_mi.set_instance_shader_parameter("paint", Vector3(col.r, col.g, col.b))
+	body_mi.visibility_range_end = 260.0
 	add_child(body_mi)
 	if model.has("turret"):
 		turret = ModelKit.mesh_instance(model.turret)
@@ -65,6 +66,7 @@ func setup(g: Node, k: String, xform: Transform3D, col: Color) -> void:
 		w.use_as_traction = k in ["monster", "tank"] or i >= 2
 		if model.wheel != null and k != "tank":
 			var wm := ModelKit.mesh_instance(model.wheel)
+			wm.visibility_range_end = 120.0
 			w.add_child(wm)
 		add_child(w)
 		_wheels.append(w)
@@ -105,6 +107,14 @@ func exit_point() -> Vector3:
 	return global_position + side + Vector3(0, 0.5, 0)
 
 func _physics_process(dt: float) -> void:
+	if not Prof.on:
+		_p__physics_process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__physics_process(dt)
+	Prof.add("cars_phys", Time.get_ticks_usec() - _t)
+
+func _p__physics_process(dt: float) -> void:
 	if wrecked:
 		wreck_t += dt
 		if wreck_t > 30.0 and (game.player == null or game.player.global_position.distance_to(global_position) > 60.0):

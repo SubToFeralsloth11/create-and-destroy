@@ -13,6 +13,7 @@ var worst := 0.0
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	DirAccess.make_dir_recursive_absolute("/tmp/cad_shots")
 
 func _shot(name: String) -> void:
@@ -61,6 +62,9 @@ func _process(dt: float) -> void:
 		var gy := game.world.ground_y(pl.global_position.x, pl.global_position.z, 200.0)
 		if pl.vehicle == null and pl.global_position.y < gy - 1.0:
 			print("BOT !!! player below ground: y %.2f ground %.2f" % [pl.global_position.y, gy])
+		var vr := get_viewport().get_viewport_rid()
+		print("BOT perf: process %.1f ms physics %.1f ms  render cpu %.1f gpu %.1f ms  draws %d objects %d prims %dk" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, RenderingServer.viewport_get_measured_render_time_cpu(vr), RenderingServer.viewport_get_measured_render_time_gpu(vr), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
+		print("BOT prof ms/frame: " + Prof.report(frames))
 		print("BOT t=%.1f avg %.1f ms worst %.1f ms chunks %d vehicles %d crowd %d traffic %d chaos %d" % [t, ft / frames * 1000.0, worst * 1000.0, game.world.chunks.size(), game.vehicles.size(), game.crowd.n, game.traffic.cars.size(), int(Save.chaos)])
 		log_t = 0.0
 		frames = 0

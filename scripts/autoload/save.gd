@@ -20,7 +20,7 @@ var equipped := "hammer"
 var tutorial_done := false
 var settings := {
 	"sensitivity": 1.0, "fov": 75.0, "master": 0.8, "sfx": 0.9, "music": 0.5,
-	"view": 900.0, "shadows": true, "ssao": true, "fullscreen": false, "show_fps": false,
+	"view": 900.0, "shadows": true, "ssao": false, "fullscreen": false, "show_fps": false,
 	"first_person": false, "invert_y": false, "day_cycle": true,
 }
 

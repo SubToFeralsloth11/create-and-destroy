@@ -154,6 +154,14 @@ func _spawn(kind: String, pos: Vector3, vel: Vector3, r: float) -> Dictionary:
 	return p
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("arsenal", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	cooldown = maxf(cooldown - dt, 0.0)
 	for i in range(projectiles.size() - 1, -1, -1):
 		var p: Dictionary = projectiles[i]

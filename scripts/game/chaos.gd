@@ -26,6 +26,14 @@ func _ready() -> void:
 			Save.challenges.append(_new_challenge())
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("chaos", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	if combo > 0:
 		combo_t -= dt
 		if combo_t <= 0.0:

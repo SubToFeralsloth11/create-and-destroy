@@ -75,6 +75,7 @@ func _spawn(initial: bool) -> void:
 		node.set_instance_shader_parameter("paint", Vector3(paint.r, paint.g, paint.b))
 		for wp: Vector3 in m.wheels:
 			var wm := ModelKit.mesh_instance(m.wheel)
+			wm.visibility_range_end = 120.0
 			wm.position = wp
 			node.add_child(wm)
 		add_child(node)
@@ -95,6 +96,14 @@ func _place(c: Dictionary) -> void:
 		n.rotation.y = 0.0 if c.dir > 0 else PI
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("traffic", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	if game.player == null or game.paused:
 		return
 	dt = minf(dt, 0.05)
@@ -133,7 +142,10 @@ func _process(dt: float) -> void:
 		c.s += c.speed * dt * c.dir
 		c.lat_vis = move_toward(c.lat_vis, c.lat, dt * 3.0)
 		# intersections
-		for cr in _cross["%s:%d" % ["z" if c.axis == 0 else "x", c.road]]:
+		if not c.has("xl") or c.xl_road != c.road * 2 + c.axis:
+			c["xl"] = _cross["%s:%d" % ["z" if c.axis == 0 else "x", c.road]]
+			c["xl_road"] = c.road * 2 + c.axis
+		for cr in c.xl:
 			var cc: float = cr[0]
 			if (prev - cc) * (c.s - cc) <= 0.0 and c.last_cross != cr[1]:
 				c.last_cross = cr[1]

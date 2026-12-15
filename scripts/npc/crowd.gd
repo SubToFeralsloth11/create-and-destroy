@@ -4,7 +4,7 @@ extends Node3D
 ## and run from explosions, and get flung through the air by blasts (then
 ## dust themselves off and keep running). Drawn with MultiMeshes.
 
-const MAX := 240
+const MAX := 200
 const RANGE := 130.0
 
 enum { WALK, FLEE, FLUNG, DAZED }
@@ -27,6 +27,8 @@ var mode := PackedByteArray()   # 0 ring, 1 zone
 var target := PackedVector3Array()
 var picks := []
 var _mm := {}
+var _buf := {}
+var cust := PackedColorArray()
 var _rng := RandomNumberGenerator.new()
 var _zones: Array = []
 var _scream_cd := 0.0
@@ -42,6 +44,7 @@ func setup(g: Node) -> void:
 	mode.resize(MAX)
 	ring.resize(MAX)
 	picks.resize(MAX)
+	cust.resize(MAX)
 	var m := ModelKit.person()
 	for part in ["body", "leg_l", "leg_r", "arm_l", "arm_r"]:
 		var mm := MultiMesh.new()
@@ -56,6 +59,9 @@ func setup(g: Node) -> void:
 		mmi.custom_aabb = AABB(Vector3(-5000, -500, -5000), Vector3(10000, 2000, 10000))
 		add_child(mmi)
 		_mm[part] = mm
+		var b := PackedFloat32Array()
+		b.resize(MAX * 16)
+		_buf[part] = b
 	for s in game.city.spawns:
 		if s.type == "npc_zone" and s.has("rect"):
 			var r: Rect2i = s.rect
@@ -114,8 +120,7 @@ func _spawn_one(initial: bool) -> void:
 	var pk := ModelKit.random_pick(_rng)
 	picks[i] = pk
 	var cd := Color(pk.x / 255.0, pk.y / 255.0, pk.z / 255.0, pk.w / 255.0)
-	for part in _mm:
-		_mm[part].set_instance_custom_data(i, cd)
+	cust[i] = cd
 	n += 1
 
 func _ring_point(r: Rect2, s: float) -> Vector2:
@@ -142,8 +147,7 @@ func _remove(i: int) -> void:
 	ring_s[i] = ring_s[n]; ring_dir[i] = ring_dir[n]; mode[i] = mode[n]; target[i] = target[n]; picks[i] = picks[n]
 	var pk: Vector4 = picks[i]
 	var cd := Color(pk.x / 255.0, pk.y / 255.0, pk.z / 255.0, pk.w / 255.0)
-	for part in _mm:
-		_mm[part].set_instance_custom_data(i, cd)
+	cust[i] = cd
 
 # ---------------------------------------------------------------- reactions
 
@@ -177,6 +181,14 @@ func blast(p: Vector3, r: float, force: float) -> void:
 # ---------------------------------------------------------------- update
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("crowd", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	if game.player == null or game.paused:
 		return
 	dt = minf(dt, 0.05)
@@ -211,6 +223,7 @@ func _process(dt: float) -> void:
 		_draw(i, dt)
 		i += 1
 	for part in _mm:
+		_mm[part].buffer = _buf[part]
 		_mm[part].visible_instance_count = n
 
 func _walk(i: int, dt: float, w: VoxelWorld) -> void:
@@ -324,8 +337,12 @@ func _draw(i: int, dt: float) -> void:
 	if st == FLUNG:
 		sw = sin(phase[i] * 3.0 + Time.get_ticks_msec() * 0.02) * 1.2
 	var arm_up := -2.8 if st == FLEE or st == FLUNG else 0.0
-	_mm.body.set_instance_transform(i, base)
-	_mm.leg_l.set_instance_transform(i, base * Transform3D(Basis(Vector3.RIGHT, sw), ModelKit.LEG_L))
-	_mm.leg_r.set_instance_transform(i, base * Transform3D(Basis(Vector3.RIGHT, -sw), ModelKit.LEG_R))
-	_mm.arm_l.set_instance_transform(i, base * Transform3D(Basis(Vector3.RIGHT, arm_up - sw * 0.8 if arm_up == 0.0 else arm_up + sw * 0.3), ModelKit.ARM_L))
-	_mm.arm_r.set_instance_transform(i, base * Transform3D(Basis(Vector3.RIGHT, arm_up + sw * 0.8 if arm_up == 0.0 else arm_up - sw * 0.3), ModelKit.ARM_R))
+	var o := i * 16
+	var cd := cust[i]
+	MMBuf.put(_buf.body, o, base)
+	MMBuf.put(_buf.leg_l, o, base * Transform3D(Basis(Vector3.RIGHT, sw), ModelKit.LEG_L))
+	MMBuf.put(_buf.leg_r, o, base * Transform3D(Basis(Vector3.RIGHT, -sw), ModelKit.LEG_R))
+	MMBuf.put(_buf.arm_l, o, base * Transform3D(Basis(Vector3.RIGHT, arm_up - sw * 0.8 if arm_up == 0.0 else arm_up + sw * 0.3), ModelKit.ARM_L))
+	MMBuf.put(_buf.arm_r, o, base * Transform3D(Basis(Vector3.RIGHT, arm_up + sw * 0.8 if arm_up == 0.0 else arm_up - sw * 0.3), ModelKit.ARM_R))
+	for part in _buf:
+		MMBuf.put4(_buf[part], o + 12, cd)

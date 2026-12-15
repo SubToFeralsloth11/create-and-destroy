@@ -53,8 +53,8 @@ func setup(w: VoxelWorld, quality: Dictionary) -> void:
 
 	sun = DirectionalLight3D.new()
 	sun.shadow_enabled = quality.get("shadows", true)
-	sun.directional_shadow_max_distance = 140.0
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 110.0
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sun.shadow_bias = 0.04
 	sun.shadow_normal_bias = 1.0
 	sun.light_angular_distance = 0.5

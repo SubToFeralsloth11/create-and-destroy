@@ -67,6 +67,14 @@ func start_play() -> void:
 	loaded.emit()
 
 func _process(dt: float) -> void:
+	if not Prof.on:
+		_p__process(dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(dt)
+	Prof.add("game", Time.get_ticks_usec() - _t)
+
+func _p__process(dt: float) -> void:
 	if player:
 		var f: Vector3 = player.vehicle.global_position if player.vehicle else player.global_position
 		world.focus = f
@@ -83,9 +91,16 @@ func safe_spawn() -> Vector3:
 # ---------------------------------------------------------------- destruction API
 
 func explode(pos: Vector3, radius: float, opts := {}) -> Dictionary:
+	var t0 := Time.get_ticks_usec()
+	var st := _explode(pos, radius, opts)
+	if world.debug_spikes and Time.get_ticks_usec() - t0 > 15000:
+		print("EXPLODE SPIKE %d us r=%.1f removed=%d" % [Time.get_ticks_usec() - t0, radius, st.removed])
+	return st
+
+func _explode(pos: Vector3, radius: float, opts: Dictionary) -> Dictionary:
 	var kind: String = opts.get("fx", "boom")
 	var big: bool = opts.get("big", false)
-	var samples := 90 if kind == "boom" else 26
+	var samples := 70 if kind == "boom" else 16
 	var st := world.carve_sphere(pos, radius, samples)
 	match kind:
 		"boom":

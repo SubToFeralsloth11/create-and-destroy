@@ -10,7 +10,7 @@ const VERT_R := 28.0          # metres above the focus that load full voxels
 const COLL_R := 56.0          # metres: chunks closer than this get collision
 const CRITICAL_R := 14.0      # metres: collision built immediately, no budget
 const CHUNK_M := Vox.CS * Vox.VS
-const APPLY_BUDGET_MS := 6
+const APPLY_BUDGET_MS := 4
 var MAX_JOBS := maxi(OS.get_processor_count() - 1, 2) * 8   # queued tasks; the pool runs them on all cores
 
 class Chunk:
@@ -56,14 +56,14 @@ var _far_done := 0
 var _tick := 0
 var _bld_cells := {}         # cell index -> Array[int] building ids
 var _clear_ops: Array = []   # [key, min, max, building_id]
-var _clear_done_cb: Callable
+var _edit_pending := {}      # building id -> clear jobs in flight
 
 signal building_cleared(id: int)
 
 var debug_spikes := "--bot" in OS.get_cmdline_user_args()
 
-var stat_jobs := [0, 0, 0]       # far, gen, mesh jobs finished
-var stat_us := [0, 0, 0]         # summed worker time per kind
+var stat_jobs := [0, 0, 0, 0]    # far, gen, mesh, edit jobs finished
+var stat_us := [0, 0, 0, 0]      # summed worker time per kind
 
 # ---------------------------------------------------------------- setup
 
@@ -117,6 +117,14 @@ func flash(v: float) -> void:
 # ---------------------------------------------------------------- per frame
 
 func _process(_dt: float) -> void:
+	if not Prof.on:
+		_p__process(_dt)
+		return
+	var _t := Time.get_ticks_usec()
+	_p__process(_dt)
+	Prof.add("world", Time.get_ticks_usec() - _t)
+
+func _p__process(_dt: float) -> void:
 	if city == null:
 		return
 	_tick += 1
@@ -386,6 +394,8 @@ func _apply_results() -> void:
 						_mesh_q[ch.key] = true
 			2:
 				_apply_mesh(r[1], r[2], r[3])
+			3:
+				_apply_edit(r[1], r[2], r[3], r[4], r[5])
 		if Time.get_ticks_msec() - t0 > APPLY_BUDGET_MS:
 			break
 
@@ -635,6 +645,8 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 					continue
 				var data := ch.data
 				var changed := false
+				var lo := Vector3i(99, 99, 99)
+				var hi := Vector3i(-1, -1, -1)
 				var bx := kx << 5
 				var by := ky << 5
 				var bz := kz << 5
@@ -657,6 +669,15 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 								continue
 							data[i] = 0
 							changed = true
+							var lx := x - bx
+							var ly := y - by
+							var lz := z - bz
+							if lx < lo.x: lo.x = lx
+							if lx > hi.x: hi.x = lx
+							if ly < lo.y: lo.y = ly
+							if ly > hi.y: hi.y = ly
+							if lz < lo.z: lo.z = lz
+							if lz > hi.z: hi.z = lz
 							removed += 1
 							if Pal.is_glass(v):
 								glass += 1
@@ -677,8 +698,18 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 									break
 				if changed:
 					ch.data = data
-					_touched_box(k)
+					_touched_range(k, lo, hi)
 	return {"removed": removed, "glass": glass, "ground": ground, "samples": samples, "buildings": bstats}
+
+func _touched_range(k: Vector3i, lo: Vector3i, hi: Vector3i) -> void:
+	## Remesh k, plus only the neighbours whose shared face actually changed.
+	_mark_dirty(k)
+	if lo.x == 0: _mark_dirty(k + Vector3i(-1, 0, 0))
+	if hi.x == 31: _mark_dirty(k + Vector3i(1, 0, 0))
+	if lo.y == 0: _mark_dirty(k + Vector3i(0, -1, 0))
+	if hi.y == 31: _mark_dirty(k + Vector3i(0, 1, 0))
+	if lo.z == 0: _mark_dirty(k + Vector3i(0, 0, -1))
+	if hi.z == 31: _mark_dirty(k + Vector3i(0, 0, 1))
 
 func _touched_box(k: Vector3i) -> void:
 	_mark_dirty(k)
@@ -741,51 +772,80 @@ func clear_building(id: int) -> void:
 	_clear_ops.append([null, mn, mx, id])
 
 func _process_clears() -> void:
-	var t0 := Time.get_ticks_msec()
-	while not _clear_ops.is_empty() and Time.get_ticks_msec() - t0 < 4:
-		var op: Array = _clear_ops.pop_front()
-		if op[0] is String:
-			var sk: Vector3i = op[1]
-			var a: Array = op[2]
-			var sch := _data_for(sk, true)
-			if sch == null:
-				continue
-			if sch.data.is_empty():
-				sch.data.resize(Vox.CS3)
-			var sd := sch.data
-			Raster._raster(sd, sk.x << 5, sk.y << 5, sk.z << 5, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
-			sch.data = sd
-			_touched_box(sk)
-			continue
+	## Collapse clears and rubble stamps run on worker threads, one chunk per job.
+	var started := 0
+	while not _clear_ops.is_empty() and _jobs < MAX_JOBS and started < 12:
+		var op: Array = _clear_ops[0]
 		if op[0] == null:
+			if int(_edit_pending.get(op[3], 0)) > 0:
+				return   # wait until this building's clears have landed
+			_clear_ops.pop_front()
+			_edit_pending.erase(op[3])
 			building_cleared.emit(op[3])
 			continue
-		var k: Vector3i = op[0]
-		var mn: Vector3i = op[1]
-		var mx: Vector3i = op[2]
-		var ch := _data_for(k, false)
-		if ch == null or ch.data.is_empty():
+		_clear_ops.pop_front()
+		var stamp: bool = op[0] is String
+		var k: Vector3i = op[1] if stamp else op[0]
+		var ch := _data_for(k, stamp)
+		if ch == null:
 			continue
-		var bx := k.x << 5
-		var by := k.y << 5
-		var bz := k.z << 5
-		var x0 := maxi(mn.x, bx) - bx
-		var y0 := maxi(mn.y, by) - by
-		var z0 := maxi(mn.z, bz) - bz
-		var x1 := mini(mx.x, bx + 32) - bx
-		var y1 := mini(mx.y, by + 32) - by
-		var z1 := mini(mx.z, bz + 32) - bz
-		if x0 == 0 and y0 == 0 and z0 == 0 and x1 == 32 and y1 == 32 and z1 == 32:
-			ch.data = PackedByteArray()
-		else:
-			var data := ch.data
-			for y in range(y0, y1):
-				for z in range(z0, z1):
-					var row := (y << 10) | (z << 5)
-					for x in range(x0, x1):
-						data[row | x] = 0
-			ch.data = data
-		_touched_box(k)
+		if ch.data.is_empty() and not stamp:
+			continue
+		var bid: int = 0 if stamp else op[3]
+		if bid != 0:
+			_edit_pending[bid] = int(_edit_pending.get(bid, 0)) + 1
+		_jobs += 1
+		started += 1
+		WorkerThreadPool.add_task(_job_edit.bind(op, k, ch.data, ch.version, bid), true)
+
+func _job_edit(op: Array, k: Vector3i, src: PackedByteArray, version: int, bid: int) -> void:
+	var data := src.duplicate()   # packed arrays are shared by reference; never write the live chunk here
+	if op[0] is String:
+		if data.is_empty():
+			data.resize(Vox.CS3)
+		var a: Array = op[2]
+		Raster._raster(data, k.x << 5, k.y << 5, k.z << 5, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
+	else:
+		data = _cleared(data, k, op[1], op[2])
+	_mutex.lock()
+	_results.append([3, k, data, version, bid, op])
+	_mutex.unlock()
+
+static func _cleared(data: PackedByteArray, k: Vector3i, mn: Vector3i, mx: Vector3i) -> PackedByteArray:
+	var bx := k.x << 5
+	var by := k.y << 5
+	var bz := k.z << 5
+	var x0 := maxi(mn.x, bx) - bx
+	var y0 := maxi(mn.y, by) - by
+	var z0 := maxi(mn.z, bz) - bz
+	var x1 := mini(mx.x, bx + 32) - bx
+	var y1 := mini(mx.y, by + 32) - by
+	var z1 := mini(mx.z, bz + 32) - bz
+	if x0 == 0 and z0 == 0 and x1 == 32 and z1 == 32:
+		if y0 == 0 and y1 == 32:
+			return PackedByteArray()
+		var zeros := PackedByteArray()
+		zeros.resize((y1 - y0) << 10)
+		return data.slice(0, y0 << 10) + zeros + data.slice(y1 << 10)
+	for y in range(y0, y1):
+		for z in range(z0, z1):
+			var row := (y << 10) | (z << 5)
+			for x in range(x0, x1):
+				data[row | x] = 0
+	return data
+
+func _apply_edit(k: Vector3i, data: PackedByteArray, version: int, bid: int, op: Array) -> void:
+	if bid != 0:
+		_edit_pending[bid] = int(_edit_pending.get(bid, 1)) - 1
+	var ch: Chunk = chunks.get(k)
+	if ch == null:
+		return
+	if ch.version != version:
+		# edited meanwhile: redo on top of the fresh data
+		_clear_ops.push_front(op)
+		return
+	ch.data = data
+	_touched_box(k)
 
 # ---------------------------------------------------------------- queries
 

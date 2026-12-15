@@ -39,10 +39,23 @@ static func build(data: PackedByteArray, nb: Array, with_collision := true) -> A
 	var rnx_z := PackedInt32Array(); rnx_z.resize(32)
 	var rpx_c := PackedInt32Array(); rpx_c.resize(32)
 	var rpx_z := PackedInt32Array(); rpx_z.resize(32)
+	# merge maps: quads from the previous row/layer that the next run can extend
+	var m_up := {}
+	var m_dn := {}
+	var m_f := {}; var m_f0 := {}
+	var m_b := {}; var m_b0 := {}
+	var m_r := {}; var m_r0 := {}
+	var m_l := {}; var m_l0 := {}
 	for y in 32:
 		var yb := y << 10
 		rnx_c.fill(0)
 		rpx_c.fill(0)
+		m_up = {}
+		m_dn = {}
+		m_f0 = m_f; m_f = {}
+		m_b0 = m_b; m_b = {}
+		m_r0 = m_r; m_r = {}
+		m_l0 = m_l; m_l = {}
 		for z in 32:
 			var row := yb | (z << 5)
 			# y/z-face runs merged along x
@@ -96,36 +109,36 @@ static func build(data: PackedByteArray, nb: Array, with_collision := true) -> A
 				# ---- runs along x
 				if fu != ru_c:
 					if ru_c != 0:
-						_quad_y(verts, norms, cols, idx, ru_x, x, y + 1, z, lin[ru_c], true)
+						_em_y(verts, norms, cols, idx, m_up, ru_x, x, y + 1, z, ru_c, lin, true)
 					ru_c = fu; ru_x = x
 				if fd != rd_c:
 					if rd_c != 0:
-						_quad_y(verts, norms, cols, idx, rd_x, x, y, z, lin[rd_c], false)
+						_em_y(verts, norms, cols, idx, m_dn, rd_x, x, y, z, rd_c, lin, false)
 					rd_c = fd; rd_x = x
 				if ff != rf_c:
 					if rf_c != 0:
-						_quad_z(verts, norms, cols, idx, rf_x, x, y, z + 1, lin[rf_c], true)
+						_em_z(verts, norms, cols, idx, m_f0, m_f, rf_x, x, y, z + 1, rf_c, lin, true)
 					rf_c = ff; rf_x = x
 				if fb != rb_c:
 					if rb_c != 0:
-						_quad_z(verts, norms, cols, idx, rb_x, x, y, z, lin[rb_c], false)
+						_em_z(verts, norms, cols, idx, m_b0, m_b, rb_x, x, y, z, rb_c, lin, false)
 					rb_c = fb; rb_x = x
 				# ---- runs along z (per column)
 				if fl != rnx_c[x]:
 					if rnx_c[x] != 0:
-						_quad_x(verts, norms, cols, idx, rnx_z[x], z, y, x, lin[rnx_c[x]], false)
+						_em_x(verts, norms, cols, idx, m_l0, m_l, rnx_z[x], z, y, x, rnx_c[x], lin, false)
 					rnx_c[x] = fl; rnx_z[x] = z
 				if fr != rpx_c[x]:
 					if rpx_c[x] != 0:
-						_quad_x(verts, norms, cols, idx, rpx_z[x], z, y, x + 1, lin[rpx_c[x]], true)
+						_em_x(verts, norms, cols, idx, m_r0, m_r, rpx_z[x], z, y, x + 1, rpx_c[x], lin, true)
 					rpx_c[x] = fr; rpx_z[x] = z
-			if ru_c != 0: _quad_y(verts, norms, cols, idx, ru_x, 32, y + 1, z, lin[ru_c], true)
-			if rd_c != 0: _quad_y(verts, norms, cols, idx, rd_x, 32, y, z, lin[rd_c], false)
-			if rf_c != 0: _quad_z(verts, norms, cols, idx, rf_x, 32, y, z + 1, lin[rf_c], true)
-			if rb_c != 0: _quad_z(verts, norms, cols, idx, rb_x, 32, y, z, lin[rb_c], false)
+			if ru_c != 0: _em_y(verts, norms, cols, idx, m_up, ru_x, 32, y + 1, z, ru_c, lin, true)
+			if rd_c != 0: _em_y(verts, norms, cols, idx, m_dn, rd_x, 32, y, z, rd_c, lin, false)
+			if rf_c != 0: _em_z(verts, norms, cols, idx, m_f0, m_f, rf_x, 32, y, z + 1, rf_c, lin, true)
+			if rb_c != 0: _em_z(verts, norms, cols, idx, m_b0, m_b, rb_x, 32, y, z, rb_c, lin, false)
 		for x in 32:
-			if rnx_c[x] != 0: _quad_x(verts, norms, cols, idx, rnx_z[x], 32, y, x, lin[rnx_c[x]], false)
-			if rpx_c[x] != 0: _quad_x(verts, norms, cols, idx, rpx_z[x], 32, y, x + 1, lin[rpx_c[x]], true)
+			if rnx_c[x] != 0: _em_x(verts, norms, cols, idx, m_l0, m_l, rnx_z[x], 32, y, x, rnx_c[x], lin, false)
+			if rpx_c[x] != 0: _em_x(verts, norms, cols, idx, m_r0, m_r, rpx_z[x], 32, y, x + 1, rpx_c[x], lin, true)
 	if verts.is_empty():
 		return []
 	var faces := PackedVector3Array()
@@ -136,6 +149,56 @@ static func build(data: PackedByteArray, nb: Array, with_collision := true) -> A
 	return [verts, norms, cols, idx, faces]
 
 const S := Vox.VS
+
+# ---- merging emitters: extend a matching quad from the previous row/layer
+# instead of starting a new one (2D greedy-style merging at almost no cost).
+
+static func _em_y(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray, idx: PackedInt32Array,
+		m: Dictionary, x0: int, x1: int, py: int, z: int, c: int, lin: PackedColorArray, up: bool) -> void:
+	var key := x0 | (x1 << 6) | (c << 12)
+	if z > 0:
+		var pk := key | ((z - 1) << 20)
+		if m.has(pk):
+			var base: int = m[pk]
+			m.erase(pk)
+			var z1 := (z + 1) * S
+			var i0 := base + (2 if up else 1)
+			var a := verts[i0]; a.z = z1; verts[i0] = a
+			var b := verts[i0 + 1]; b.z = z1; verts[i0 + 1] = b
+			m[key | (z << 20)] = base
+			return
+	m[key | (z << 20)] = verts.size()
+	_quad_y(verts, norms, cols, idx, x0, x1, py, z, lin[c], up)
+
+static func _em_z(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray, idx: PackedInt32Array,
+		prev: Dictionary, cur: Dictionary, x0: int, x1: int, y: int, pz: int, c: int, lin: PackedColorArray, fwd: bool) -> void:
+	var key := x0 | (x1 << 6) | (c << 12) | (pz << 20)
+	if prev.has(key):
+		var base: int = prev[key]
+		prev.erase(key)
+		var y1 := (y + 1) * S
+		var i0 := base + (1 if fwd else 2)
+		var a := verts[i0]; a.y = y1; verts[i0] = a
+		var b := verts[i0 + 1]; b.y = y1; verts[i0 + 1] = b
+		cur[key] = base
+		return
+	cur[key] = verts.size()
+	_quad_z(verts, norms, cols, idx, x0, x1, y, pz, lin[c], fwd)
+
+static func _em_x(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray, idx: PackedInt32Array,
+		prev: Dictionary, cur: Dictionary, z0: int, z1: int, y: int, px: int, c: int, lin: PackedColorArray, pos: bool) -> void:
+	var key := z0 | (z1 << 6) | (c << 12) | (px << 20)
+	if prev.has(key):
+		var base: int = prev[key]
+		prev.erase(key)
+		var y1 := (y + 1) * S
+		var i0 := base + (2 if pos else 1)
+		var a := verts[i0]; a.y = y1; verts[i0] = a
+		var b := verts[i0 + 1]; b.y = y1; verts[i0 + 1] = b
+		cur[key] = base
+		return
+	cur[key] = verts.size()
+	_quad_x(verts, norms, cols, idx, z0, z1, y, px, lin[c], pos)
 
 static func _push(verts: PackedVector3Array, norms: PackedVector3Array, cols: PackedColorArray, idx: PackedInt32Array,
 		a: Vector3, b: Vector3, c: Vector3, d: Vector3, n: Vector3, col: Color) -> void:

@@ -52,6 +52,14 @@ func _process(_dt: float) -> void:
 		queue_redraw()
 
 func _draw() -> void:
+	if not Prof.on:
+		_p__draw()
+		return
+	var _t := Time.get_ticks_usec()
+	_p__draw()
+	Prof.add("minimap", Time.get_ticks_usec() - _t)
+
+func _p__draw() -> void:
 	if game == null or game.player == null:
 		return
 	var p: Vector3 = game.player.global_position
