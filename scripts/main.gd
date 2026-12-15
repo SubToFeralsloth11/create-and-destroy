@@ -98,6 +98,7 @@ func to_menu() -> void:
 		var btn := UI.button(b[0], b[1], 26)
 		btn.custom_minimum_size = Vector2(bw, 58)
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		v.add_child(btn)
 	var rk := Catalog.rank(Save.lifetime_chaos)
 	var info := UI.shadow(UI.label("RANK  %s     ◆ %s CHAOS     ★ %d STARS     REBIRTHS %d     CITY #%d" % [String(rk[1]).to_upper(), Catalog.fmt(Save.chaos), Save.stars_total, Save.rebirths, Save.city_seed], 16, UI.FG, UI.heavy()))

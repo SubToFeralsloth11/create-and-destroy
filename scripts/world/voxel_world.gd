@@ -57,6 +57,25 @@ var _tick := 0
 var _bld_cells := {}         # cell index -> Array[int] building ids
 var _clear_ops: Array = []   # [key, min, max, building_id]
 var _edit_pending := {}      # building id -> clear jobs in flight
+var _tasks: Array[int] = []
+
+func _add_task(c: Callable) -> void:
+	_tasks.append(WorkerThreadPool.add_task(c, true))
+
+func _reap_tasks() -> void:
+	## Every pooled task must be waited on once; drop the finished ones.
+	var keep: Array[int] = []
+	for id in _tasks:
+		if WorkerThreadPool.is_task_completed(id):
+			WorkerThreadPool.wait_for_task_completion(id)
+		else:
+			keep.append(id)
+	_tasks = keep
+
+func _exit_tree() -> void:
+	for id in _tasks:
+		WorkerThreadPool.wait_for_task_completion(id)
+	_tasks.clear()
 
 signal building_cleared(id: int)
 
@@ -133,6 +152,8 @@ func _p__process(_dt: float) -> void:
 		_update_cells()
 	var t1 := Time.get_ticks_usec()
 	_dispatch()
+	if _tick % 30 == 0:
+		_reap_tasks()
 	var t2 := Time.get_ticks_usec()
 	_apply_results()
 	var t3 := Time.get_ticks_usec()
@@ -304,18 +325,18 @@ func _dispatch() -> void:
 			ch.urgent = false
 			_jobs += 1
 			started += 1
-			WorkerThreadPool.add_task(_job_mesh.bind(ch.key, ch.data, nb, ch.version), true)
+			_add_task(_job_mesh.bind(ch.key, ch.data, nb, ch.version))
 	while _jobs < MAX_JOBS and not _gen_queue.is_empty():
 		var k: Vector3i = _gen_queue.pop_back()
 		var ch: Chunk = chunks.get(k)
 		if ch == null or ch.state != 1:
 			continue
 		_jobs += 1
-		WorkerThreadPool.add_task(_job_gen.bind(k), true)
+		_add_task(_job_gen.bind(k))
 	while _jobs < MAX_JOBS and not _far_queue.is_empty():
 		var i: int = _far_queue.pop_back()
 		_jobs += 1
-		WorkerThreadPool.add_task(_job_far.bind(i), true)
+		_add_task(_job_far.bind(i))
 
 const _DIRS := [Vector3i(-1, 0, 0), Vector3i(1, 0, 0), Vector3i(0, -1, 0), Vector3i(0, 1, 0), Vector3i(0, 0, -1), Vector3i(0, 0, 1)]
 static var _EMPTY := PackedByteArray()
@@ -796,7 +817,7 @@ func _process_clears() -> void:
 			_edit_pending[bid] = int(_edit_pending.get(bid, 0)) + 1
 		_jobs += 1
 		started += 1
-		WorkerThreadPool.add_task(_job_edit.bind(op, k, ch.data, ch.version, bid), true)
+		_add_task(_job_edit.bind(op, k, ch.data, ch.version, bid))
 
 func _job_edit(op: Array, k: Vector3i, src: PackedByteArray, version: int, bid: int) -> void:
 	var data := src.duplicate()   # packed arrays are shared by reference; never write the live chunk here

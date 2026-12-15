@@ -16,6 +16,10 @@ func _ready() -> void:
 	RenderingServer.viewport_set_measure_render_time(get_viewport().get_viewport_rid(), true)
 	DirAccess.make_dir_recursive_absolute("/tmp/cad_shots")
 
+func _menu_shot() -> void:
+	get_viewport().get_texture().get_image().save_png("/tmp/cad_shots/play_menu.png")
+	get_parent().start_game()
+
 func _shot(name: String) -> void:
 	var img := get_viewport().get_texture().get_image()
 	img.save_png("/tmp/cad_shots/play_%s.png" % name)
@@ -48,6 +52,16 @@ func _nearest_building() -> Dictionary:
 
 func _process(dt: float) -> void:
 	game = Game.inst
+	if "--menu" in OS.get_cmdline_user_args():
+		t += dt
+		if t > 4.0 and step == 0:
+			_menu_shot()
+			step = 1
+		elif t > 6.5 and step == 1:
+			var img := get_viewport().get_texture().get_image()
+			img.save_png("/tmp/cad_shots/play_loading.png")
+			get_tree().quit()
+		return
 	if game == null or not game.is_loaded:
 		return
 	t += dt
