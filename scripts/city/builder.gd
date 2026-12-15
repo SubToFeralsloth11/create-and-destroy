@@ -17,6 +17,7 @@ var road_x: Array[Vector3i] = []   # north-south roads: (x, z_from, z_to)
 var road_z: Array[Vector3i] = []   # east-west roads: (z, x_from, x_to)
 var blocks: Array[Dictionary] = [] # {rect: Rect2i, district: String, landmark: String}
 var player_spawn := Vector3(2048, Vox.WALK, 2048)
+var water_x := 4000 # sea starts here (x >= water_x), surface at Vox.WATER_Y
 var rng := RandomNumberGenerator.new()
 
 # spatial index (CSR) built by finalize()
