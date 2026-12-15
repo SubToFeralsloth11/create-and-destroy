@@ -8,6 +8,7 @@ const NEAR_R := 70.0          # metres: cells closer than this load full voxels
 const FAR_KEEP := 94.0        # metres: unpinned cells further than this unload
 const VERT_R := 28.0          # metres above the focus that load full voxels
 const COLL_R := 56.0          # metres: chunks closer than this get collision
+const CRITICAL_R := 14.0      # metres: collision built immediately, no budget
 const CHUNK_M := Vox.CS * Vox.VS
 const APPLY_BUDGET_MS := 6
 var MAX_JOBS := maxi(OS.get_processor_count() - 1, 2) * 8   # queued tasks; the pool runs them on all cores
@@ -58,6 +59,8 @@ var _clear_ops: Array = []   # [key, min, max, building_id]
 var _clear_done_cb: Callable
 
 signal building_cleared(id: int)
+
+var debug_spikes := "--bot" in OS.get_cmdline_user_args()
 
 var stat_jobs := [0, 0, 0]       # far, gen, mesh jobs finished
 var stat_us := [0, 0, 0]         # summed worker time per kind
@@ -117,15 +120,24 @@ func _process(_dt: float) -> void:
 	if city == null:
 		return
 	_tick += 1
+	var t0 := Time.get_ticks_usec()
 	if _tick % 10 == 1:
 		_update_cells()
+	var t1 := Time.get_ticks_usec()
 	_dispatch()
+	var t2 := Time.get_ticks_usec()
 	_apply_results()
+	var t3 := Time.get_ticks_usec()
 	_process_clears()
-	if _tick % 6 == 3:
+	var t4 := Time.get_ticks_usec()
+	if _tick % 3 == 0:
 		_update_collision()
+	var t5 := Time.get_ticks_usec()
 	if _tick % 120 == 7:
 		_cleanup()
+	var t6 := Time.get_ticks_usec()
+	if debug_spikes and t6 - t0 > 20000:
+		print("WORLD SPIKE %d us: cells %d dispatch %d apply %d clears %d coll %d cleanup %d (meshq %d)" % [t6 - t0, t1 - t0, t2 - t1, t3 - t2, t4 - t3, t5 - t4, t6 - t5, _mesh_q.size()])
 
 func _cell_dist(i: int) -> float:
 	var cx := (i % Vox.CELLS) * Vox.CELL
@@ -459,18 +471,27 @@ func _set_body(ch: Chunk, on: bool) -> void:
 	shape.set_faces(ch.faces)
 
 func _update_collision() -> void:
-	var t0 := Time.get_ticks_msec()
-	var half := Vector3.ONE * (Vox.CS * Vox.VS * 0.5)
+	## Nearest chunks first. Anything within CRITICAL_R of the focus is built
+	## immediately regardless of budget, so the player never outruns collision.
+	var half := Vector3.ONE * (CHUNK_M * 0.5)
+	var want: Array = []
 	for ch: Chunk in chunks.values():
-		if ch.mi == null and ch.body == null:
+		if ch.faces.is_empty() and ch.body == null:
 			continue
-		var d := (Vector3(ch.key) * (Vox.CS * Vox.VS) + half - focus).length()
+		var c := Vector3(ch.key) * CHUNK_M + half
+		var d := maxf(Vector2(c.x - focus.x, c.z - focus.z).length() - CHUNK_M * 0.7, 0.0) + absf(c.y - focus.y) * 0.5
 		if d < COLL_R and ch.body == null and not ch.faces.is_empty():
-			_set_body(ch, true)
-			if Time.get_ticks_msec() - t0 > 4:
-				return
+			want.append([d, ch])
 		elif d > COLL_R + 24.0 and ch.body != null:
 			_set_body(ch, false)
+	if want.is_empty():
+		return
+	want.sort_custom(func(a: Array, b: Array) -> bool: return a[0] < b[0])
+	var t0 := Time.get_ticks_msec()
+	for w in want:
+		if w[0] > CRITICAL_R and Time.get_ticks_msec() - t0 > 4:
+			return
+		_set_body(w[1], true)
 
 func ensure_collision_now(p: Vector3, r: float) -> void:
 	## Synchronously build collision around p (used when spawning / teleporting).
@@ -481,6 +502,8 @@ func ensure_collision_now(p: Vector3, r: float) -> void:
 				_set_body(ch, true)
 
 func _cleanup() -> void:
+	## Drops data-only chunks (made by rays and neighbour meshing) once far away,
+	## so repeated long raycasts don't keep regenerating the same chunks.
 	var dead: Array[Vector3i] = []
 	for k: Vector3i in chunks:
 		var ch: Chunk = chunks[k]
@@ -488,6 +511,8 @@ func _cleanup() -> void:
 			continue
 		var c := _cell_of(k)
 		if c.pinned or c.active:
+			continue
+		if (Vector3(k) * CHUNK_M - focus).length() < 320.0:
 			continue
 		dead.append(k)
 	for k in dead:
@@ -595,6 +620,7 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 	var bstats := {}
 	var removed := 0
 	var glass := 0
+	var ground := 0
 	var samples := []
 	var strength := Pal.STRENGTH
 	var srgb := Pal.SRGB
@@ -634,6 +660,8 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 							removed += 1
 							if Pal.is_glass(v):
 								glass += 1
+							elif v <= Pal.SEABED:
+								ground += 1
 							if removed % every == 0 and samples.size() < max_samples:
 								samples.append([Vector3(x + 0.5, y + 0.5, z + 0.5) * Vox.VS, srgb[v]])
 							for id in blds:
@@ -650,7 +678,7 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 				if changed:
 					ch.data = data
 					_touched_box(k)
-	return {"removed": removed, "glass": glass, "samples": samples, "buildings": bstats}
+	return {"removed": removed, "glass": glass, "ground": ground, "samples": samples, "buildings": bstats}
 
 func _touched_box(k: Vector3i) -> void:
 	_mark_dirty(k)
@@ -690,6 +718,17 @@ func stamp(shape: int, fill: int, x: int, y: int, z: int, w: int, h: int, d: int
 				ch.data = data
 				_touched_box(k)
 
+func stamp_async(shape: int, fill: int, x: int, y: int, z: int, w: int, h: int, d: int, c: int, c2 := 0, param := 0) -> void:
+	## Like stamp(), but one chunk per op, spread over frames with the clears.
+	var x1 := mini(x + w, Vox.WX)
+	var y1 := mini(y + h, Vox.WY)
+	var z1 := mini(z + d, Vox.WZ)
+	x = maxi(x, 0); y = maxi(y, 1); z = maxi(z, 0)
+	for ky in range(y >> 5, ((y1 - 1) >> 5) + 1):
+		for kz in range(z >> 5, ((z1 - 1) >> 5) + 1):
+			for kx in range(x >> 5, ((x1 - 1) >> 5) + 1):
+				_clear_ops.append(["stamp", Vector3i(kx, ky, kz), [x, y, z, x1, y1, z1, shape, fill, c, c2, param]])
+
 func clear_building(id: int) -> void:
 	## Queue removal of every voxel inside a building's bounds (spread over frames).
 	var b: Dictionary = city.buildings[id - 1]
@@ -705,6 +744,19 @@ func _process_clears() -> void:
 	var t0 := Time.get_ticks_msec()
 	while not _clear_ops.is_empty() and Time.get_ticks_msec() - t0 < 4:
 		var op: Array = _clear_ops.pop_front()
+		if op[0] is String:
+			var sk: Vector3i = op[1]
+			var a: Array = op[2]
+			var sch := _data_for(sk, true)
+			if sch == null:
+				continue
+			if sch.data.is_empty():
+				sch.data.resize(Vox.CS3)
+			var sd := sch.data
+			Raster._raster(sd, sk.x << 5, sk.y << 5, sk.z << 5, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
+			sch.data = sd
+			_touched_box(sk)
+			continue
 		if op[0] == null:
 			building_cleared.emit(op[3])
 			continue
@@ -768,6 +820,19 @@ func raycast(origin: Vector3, dir: Vector3, max_dist: float) -> Dictionary:
 		else:
 			t = tmax.z; tmax.z += tdelta.z; v.z += step.z; n = Vector3i(0, 0, -step.z)
 	return {"hit": false}
+
+func surface_fix(p: Vector3, feet_up := 0.25) -> float:
+	## If p is buried inside voxels, returns the y (metres) of the surface above
+	## it; otherwise returns NAN. Used as a safety net against falling through.
+	if not is_solid_at(p + Vector3(0, feet_up, 0)):
+		return NAN
+	var vx := floori(p.x / Vox.VS)
+	var vz := floori(p.z / Vox.VS)
+	var vy := floori((p.y + feet_up) / Vox.VS)
+	for i in 48:
+		if get_voxel(vx, vy + i, vz) == 0 and get_voxel(vx, vy + i + 1, vz) == 0:
+			return (vy + i) * Vox.VS
+	return NAN
 
 func ground_y(x: float, z: float, from_y: float) -> float:
 	## Height (metres) of the first solid surface at or below from_y.

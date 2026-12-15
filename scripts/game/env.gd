@@ -30,6 +30,7 @@ func setup(w: VoxelWorld, quality: Dictionary) -> void:
 	env.ambient_light_energy = 1.0
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_white = 6.0
+	env.tonemap_exposure = 0.92
 	env.glow_enabled = true
 	env.glow_intensity = 0.5
 	env.glow_bloom = 0.05
@@ -86,7 +87,7 @@ func _apply() -> void:
 	var day := clampf(elev * 3.0 + 0.3, 0.0, 1.0)
 	night = 1.0 - day
 	var dusk := clampf(1.0 - absf(elev) * 4.0, 0.0, 1.0) * (1.0 if elev > -0.2 else 0.0)
-	sun.light_energy = lerpf(0.0, 1.35, day)
+	sun.light_energy = lerpf(0.0, 1.15, day)
 	sun.light_color = Color(1.0, 0.97, 0.9).lerp(Color(1.0, 0.55, 0.3), dusk)
 	sun.visible = day > 0.01
 	moon.light_energy = 0.28 * night
@@ -169,6 +170,7 @@ func _build_land() -> void:
 		mm.set_instance_color(i, it[2])
 	var hm := StandardMaterial3D.new()
 	hm.vertex_color_use_as_albedo = true
+	hm.vertex_color_is_srgb = true
 	hm.roughness = 1.0
 	var mmi := MultiMeshInstance3D.new()
 	mmi.multimesh = mm

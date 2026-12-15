@@ -43,6 +43,7 @@ func _run() -> void:
 	var region := Rect2i()
 	var stem := ""
 	var scale := 0
+	var jobs := []
 	var i := 0
 	while i < args.size():
 		var a: String = args[i]
@@ -60,14 +61,17 @@ func _run() -> void:
 							region = blk.rect
 						k += 1
 				stem = "%s_%d" % [nm, n] if n > 0 else nm
+				jobs.append([region, stem])
 				i += 1
 			"--block":
 				var bi: int = args[i + 1].to_int()
 				region = b.blocks[bi].rect
 				stem = "block_%d_%s" % [bi, b.blocks[bi].district]
+				jobs.append([region, stem])
 				i += 1
 			"--district":
 				var dn: String = args[i + 1]
+				region = Rect2i()
 				var n := 0
 				if i + 2 < args.size() and args[i + 2].is_valid_int():
 					n = args[i + 2].to_int()
@@ -80,6 +84,21 @@ func _run() -> void:
 							region = blk.rect
 							stem = "%s_%d_block%d" % [dn, n, bi]
 						k += 1
+				jobs.append([region, stem])
+				i += 1
+			"--coast":
+				var n: int = args[i + 1].to_int()
+				var k := 0
+				region = Rect2i()
+				for bi in b.blocks.size():
+					var blk: Dictionary = b.blocks[bi]
+					var rr: Rect2i = blk.rect
+					if blk.landmark == "" and rr.end.x + CityBuilder.RW >= b.water_x - 150:
+						if k == n:
+							region = rr
+							stem = "coast_%d_block%d" % [n, bi]
+						k += 1
+				jobs.append([region, stem])
 				i += 1
 			"--airport":
 				var z0: int = b.road_x[0].z
@@ -90,30 +109,45 @@ func _run() -> void:
 						break
 				region = Rect2i(0, z0, x1, Vox.WZ - z0)
 				stem = "airport"
+				jobs.append([region, stem])
 			"--harbor":
 				var hx: int = b.road_x[-1].x + CityBuilder.RW
 				region = Rect2i(hx, 0, Vox.WX - hx, Vox.WZ)
 				stem = "harbor"
+				jobs.append([region, stem])
 			"--rect":
 				region = Rect2i(args[i + 1].to_int(), args[i + 2].to_int(), args[i + 3].to_int(), args[i + 4].to_int())
-				if stem == "":
-					stem = "rect_%d_%d" % [region.position.x, region.position.y]
+				stem = "rect_%d_%d" % [region.position.x, region.position.y]
+				jobs.append([region, stem])
 				i += 4
 			"--scale":
 				scale = args[i + 1].to_int()
 				i += 1
 			"--name":
-				stem = args[i + 1]
+				if not jobs.is_empty():
+					jobs[-1][1] = args[i + 1]
 				i += 1
 		i += 1
-	if region.size.x <= 0:
+	if args.has("--landmarks"):
+		var seen := {}
+		for blk in b.blocks:
+			if blk.landmark != "" and not seen.has(blk.landmark):
+				seen[blk.landmark] = true
+				var rr: Rect2i = blk.rect.grow(MARGIN).intersection(Rect2i(0, 0, Vox.WX, Vox.WZ))
+				_render(b, rr, scale if scale > 0 else 3, blk.landmark)
+		return
+	if jobs.is_empty():
 		push_error("preview: no region selected from args %s" % [args])
 		return
-	region = region.grow(MARGIN).intersection(Rect2i(0, 0, Vox.WX, Vox.WZ))
-	if scale <= 0:
-		scale = clampi(1400 / maxi(region.size.x, region.size.y), 1, 4)
-	print("region: ", region, " scale: ", scale)
-	_render(b, region, scale, stem)
+	for job in jobs:
+		var rg: Rect2i = job[0]
+		if rg.size.x <= 0:
+			push_error("preview: empty region for %s" % job[1])
+			continue
+		rg = rg.grow(MARGIN).intersection(Rect2i(0, 0, Vox.WX, Vox.WZ))
+		var sc := scale if scale > 0 else clampi(1400 / maxi(rg.size.x, rg.size.y), 1, 4)
+		print("region: ", rg, " scale: ", sc)
+		_render(b, rg, sc, job[1])
 
 func _render(b: CityBuilder, r: Rect2i, scale: int, stem: String) -> void:
 	var t0 := Time.get_ticks_msec()
@@ -204,6 +238,8 @@ func _render(b: CityBuilder, r: Rect2i, scale: int, stem: String) -> void:
 					elif dn < 0:
 						hs *= 1.08
 				c = c * hs
+			if xi + r.position.x >= b.water_x and y < Vox.WATER_Y:
+				c = c.lerp(cols[Pal.WATER_T], 0.75)
 			var o := ti * 3
 			img[o] = clampi(int(c.r * 255.0), 0, 255)
 			img[o + 1] = clampi(int(c.g * 255.0), 0, 255)
@@ -213,11 +249,11 @@ func _render(b: CityBuilder, r: Rect2i, scale: int, stem: String) -> void:
 	_save(im, scale, "%s/%s_top.png" % [OUT, stem])
 	# ---- elevations (cropped to the tallest voxel)
 	var eh := mini(max_y + 8, H)
-	_save(_elev(s_d, s_c, W, eh, D, false), scale, "%s/%s_south.png" % [OUT, stem])
-	_save(_elev(e_d, e_c, D, eh, W, true), scale, "%s/%s_east.png" % [OUT, stem])
+	_save(_elev(s_d, s_c, W, eh, D, false, b.water_x - r.position.x, true), scale, "%s/%s_south.png" % [OUT, stem])
+	_save(_elev(e_d, e_c, D, eh, W, true, b.water_x - r.position.x, false), scale, "%s/%s_east.png" % [OUT, stem])
 	print("wrote %s/%s_{top,south,east}.png (max y %d)" % [OUT, stem, max_y])
 
-func _elev(dep: PackedInt32Array, col: PackedByteArray, n: int, eh: int, depth: int, flip: bool) -> Image:
+func _elev(dep: PackedInt32Array, col: PackedByteArray, n: int, eh: int, depth: int, flip: bool, water_i: int, u_is_x: bool) -> Image:
 	var img := PackedByteArray()
 	img.resize(n * eh * 3)
 	var cols := Pal.SRGB
@@ -228,6 +264,10 @@ func _elev(dep: PackedInt32Array, col: PackedByteArray, n: int, eh: int, depth: 
 			var c := Color(0.62, 0.78, 0.9)
 			if dep[i] >= 0:
 				c = cols[col[i]] * (0.55 + 0.45 * float(dep[i]) / float(depth))
+			if y < Vox.WATER_Y and water_i < depth + n:
+				var wet := (u >= water_i) if u_is_x else (dep[i] < 0 or dep[i] >= water_i)
+				if wet and (u_is_x or water_i < depth):
+					c = c.lerp(cols[Pal.WATER_T], 0.75)
 			var px := (n - 1 - u) if flip else u
 			var o := (px + py * n) * 3
 			img[o] = clampi(int(c.r * 255.0), 0, 255)

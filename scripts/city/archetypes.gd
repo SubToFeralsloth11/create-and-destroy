@@ -18,9 +18,12 @@ const DOORS := [Pal.RED, Pal.NAVY, Pal.FOREST, Pal.WOOD_D, Pal.YELLOW, Pal.TEAL,
 const FOOD := ["PIZZA", "BURGERS", "CAFE", "SUSHI", "TACOS", "NOODLES", "THAI", "DELI", "BAR", "KEBAB", "DINER", "DONUTS", "ICE CREAM"]
 
 ## Cars parked per eligible bay; tuned so the whole city gets ~150 parked cars.
-const CAR_RATE := 0.07
+const CAR_RATE := 0.04
 
 static func fill_block(b: CityBuilder, r: Rect2i, district: String, rng: RandomNumberGenerator) -> void:
+	# blocks on the coast road (east edge touching the harbour strip) get seaside buildings
+	if (district == "residential" or district == "commercial") and r.end.x + CityBuilder.RW >= b.water_x - 150 and rng.randf() < 0.75:
+		district = "waterfront"
 	match district:
 		"downtown": _downtown(b, r, rng)
 		"commercial": _commercial(b, r, rng)
@@ -334,6 +337,13 @@ static func planter(f: CityFrame, u: int, v: int, w: int, d: int) -> void:
 
 # ================================================================ downtown
 
+static func _glass(rng: RandomNumberGenerator, wall: int) -> int:
+	## Window colour that contrasts with the wall.
+	if wall in [Pal.GLASS_D, Pal.NAVY, Pal.CHARCOAL, Pal.SLATE, Pal.METAL_D, Pal.BLACK, Pal.TEAL, Pal.GREY]:
+		return CityProps.pick(rng, [Pal.GLASS, Pal.GLASS_T, Pal.SKY])
+	var g: int = CityProps.pick(rng, GLASSES)
+	return Pal.GLASS_D if g == wall else g
+
 static func _tower_h(rng: RandomNumberGenerator, t: float, lo := 150, hi := 500) -> int:
 	return clampi(lo + int((hi - lo) * t * rng.randf_range(0.55, 1.0)) + rng.randi_range(-20, 20), 90, 540)
 
@@ -421,7 +431,7 @@ static func glass_tower(f: CityFrame, rng: RandomNumberGenerator, t: float) -> v
 	var v0 := f.D - td - m
 	_plaza_front(f, v0, rng)
 	var wall: int = CityProps.pick(rng, WALLS_GLASS)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var trim: int = CityProps.pick(rng, [Pal.METAL, Pal.CONC_L, Pal.WHITE, Pal.GOLD])
 	var h := _tower_h(rng, t)
 	f.b.begin_building("tower", name)
@@ -532,7 +542,7 @@ static func twin_towers(f: CityFrame, rng: RandomNumberGenerator, t: float) -> v
 	var v0 := f.D - td - m
 	_plaza_front(f, v0, rng)
 	var wall: int = CityProps.pick(rng, WALLS_GLASS + [Pal.METAL, Pal.CONC_L])
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var h := _tower_h(rng, t, 200, 480)
 	var bridge_y := Y + int(h * rng.randf_range(0.45, 0.65))
 	bridge_y -= (bridge_y - Y) % 12
@@ -562,8 +572,8 @@ static func cyl_tower(f: CityFrame, rng: RandomNumberGenerator, t: float) -> voi
 	var u0 := (f.W - dia) / 2
 	var v0 := maxi(f.D - dia - 16, 16)
 	_plaza_front(f, v0, rng)
-	var glass: int = CityProps.pick(rng, GLASSES)
 	var band: int = CityProps.pick(rng, [Pal.WHITE, Pal.CONC_L, Pal.METAL, Pal.CHARCOAL, Pal.NAVY])
+	var glass := _glass(rng, band)
 	var h := _tower_h(rng, t, 160, 460)
 	f.b.begin_building("tower", name)
 	# podium ring
@@ -603,7 +613,7 @@ static func office_slab(f: CityFrame, rng: RandomNumberGenerator, t: float) -> v
 	var sd := clampi(rng.randi_range(40, 70), 30, f.D - 30)
 	var v0 := rng.randi_range(14, maxi(f.D - sd - 8, 14))
 	var wall: int = CityProps.pick(rng, WALLS_OFFICE)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var h := clampi(_tower_h(rng, t, 90, 300), 70, 320)
 	_plaza_front(f, v0, rng)
 	f.b.begin_building("office", name)
@@ -646,7 +656,7 @@ static func podium_tower(f: CityFrame, rng: RandomNumberGenerator, t: float) -> 
 	var ph := rng.randi_range(3, 4) * 12 + 4
 	var wall: int = CityProps.pick(rng, WALLS_SHOP)
 	var twall: int = CityProps.pick(rng, WALLS_GLASS)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, twall)
 	f.pave(0, 0, f.W, 10, Pal.GREY_L)
 	f.b.begin_building("tower", name)
 	f.shell(m, Y, 10, pw, ph, pd, wall, Pal.GLASS, Pal.CONC_D, 16, 8, 6, 2, 9, 3)
@@ -675,7 +685,7 @@ static func pyramid_tower(f: CityFrame, rng: RandomNumberGenerator, t: float) ->
 	var v0 := f.D - s - 12
 	_plaza_front(f, v0, rng)
 	var wall: int = CityProps.pick(rng, [Pal.WHITE, Pal.CONC_L, Pal.GLASS_D, Pal.SLATE, Pal.BEIGE])
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var cap: int = CityProps.pick(rng, [Pal.GOLD, Pal.GLASS_T, Pal.METAL, Pal.GREEN, Pal.TEAL])
 	var h := _tower_h(rng, t, 160, 420)
 	var ch := rng.randi_range(6, 12)
@@ -701,7 +711,7 @@ static func wedge_tower(f: CityFrame, rng: RandomNumberGenerator, t: float) -> v
 	var v0 := f.D - td - 8
 	_plaza_front(f, v0, rng)
 	var wall: int = CityProps.pick(rng, WALLS_GLASS + WALLS_OFFICE)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var h := _tower_h(rng, t, 130, 420)
 	var slope := clampi(td, 20, 80)
 	f.b.begin_building("tower", name)
@@ -791,13 +801,13 @@ static func shop_block(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	var sv := rng.randi_range(0, 4)
 	var side := rng.randi_range(0, 3)
 	var w := f.W - 2 * side
-	var d := clampi(rng.randi_range(36, 72), 24, f.D - sv - 10)
+	var d := clampi(rng.randi_range(int(f.D * 0.4), int(f.D * 0.75)), 24, f.D - sv - 10)
 	var floors := rng.randi_range(1, 5)
 	var gf := 16
 	var h := gf + floors * 12
 	var wall: int = CityProps.pick(rng, WALLS_SHOP)
 	var trim: int = CityProps.pick(rng, TRIMS)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var shops := []
 	for s in _split(w, 28, 56, rng):
 		shops.append([s, pick_shop(rng, s - 6)])
@@ -828,9 +838,16 @@ static func shop_block(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	else:
 		f.pave(0, by, f.W, f.D - by, Pal.CONC)
 		for i in rng.randi_range(1, 3):
-			f.b.bin(f.wx(side + 4 + i * 5, by + 3), Y, f.wz(side + 4 + i * 5, by + 3))
+			f.box(side + 4 + i * 9, Y, by + 2, 7, 6, 5, CityProps.pick(rng, [Pal.FOREST, Pal.BLUE, Pal.METAL_D]))
 		if f.D - by > 24:
-			f.tree(f.W / 2, f.D - 10, rng.randi() % 3)
+			if rng.randf() < 0.5:
+				# little courtyard garden
+				f.pave(4, by + 10, f.W - 8, f.D - by - 14, Pal.GRASS)
+				f.tree(f.W / 2, by + (f.D - by) / 2 + 4, rng.randi() % 3)
+				f.bench(8, f.D - 10, true)
+			else:
+				f.box(f.W - 20, Y, f.D - 18, 14, 10, 12, Pal.CONC_D) # storage shed
+				f.box(f.W - 21, Y + 10, f.D - 19, 16, 1, 14, Pal.METAL_D)
 
 static func restaurant(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	var s := pick_shop(rng, f.W - 10, FOOD)
@@ -899,9 +916,9 @@ static func diner(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	# roof sign on posts
 	f.box(u0 + w / 2 - 14, Y + 16, v0 + d / 2, 1, 8, 1, Pal.METAL_D)
 	f.box(u0 + w / 2 + 13, Y + 16, v0 + d / 2, 1, 8, 1, Pal.METAL_D)
-	f.box(u0 + w / 2 - 15, Y + 24, v0 + d / 2, 30, 14, 1, Pal.BLACK)
+	f.box(u0 + w / 2 - 22, Y + 24, v0 + d / 2, 44, 14, 1, Pal.BLACK)
 	f.text_c(u0 + w / 2, Y + 26, v0 + d / 2 - 1, "DINER", Pal.NEON_R, 2)
-	f.box(u0 + w / 2 - 15, Y + 37, v0 + d / 2 - 1, 30, 1, 1, Pal.NEON_Y)
+	f.box(u0 + w / 2 - 22, Y + 37, v0 + d / 2 - 1, 44, 1, 1, Pal.NEON_Y)
 	f.b.end_building()
 
 static func office_mid(f: CityFrame, rng: RandomNumberGenerator) -> void:
@@ -912,7 +929,7 @@ static func office_mid(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	var d := clampi(rng.randi_range(40, 80), 30, f.D - sv - 8)
 	var h := rng.randi_range(5, 14) * 12 + 20
 	var wall: int = CityProps.pick(rng, WALLS_OFFICE + WALLS_GLASS)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	f.pave(0, 0, f.W, sv, Pal.GREY_L)
 	planter(f, 3, 2, 10, 4)
 	planter(f, f.W - 13, 2, 10, 4)
@@ -1104,7 +1121,7 @@ static func house(f: CityFrame, rng: RandomNumberGenerator, style: int) -> void:
 	f.noise(0, 16, 0, f.W, 1, f.D, Pal.GRASS, Pal.GRASS2, 50)
 	var wall: int = CityProps.pick(rng, WALLS_RES)
 	var roof: int = CityProps.pick(rng, ROOFS)
-	var glass: int = CityProps.pick(rng, GLASSES)
+	var glass := _glass(rng, wall)
 	var side := rng.randi_range(3, 5)
 	var garage := f.W >= 44 and rng.randf() < 0.5
 	var lane := 16 if garage else 11
@@ -1514,6 +1531,15 @@ static func workshop(f: CityFrame, rng: RandomNumberGenerator) -> void:
 			f.cyl(tu, Y + k * 2, 3, 6, 2, 6, Pal.BLACK)
 	for i in 2:
 		CityProps.parked(f, 10.0 + i * 14, sv * 0.5, 0, -1, rng, CAR_RATE * 2.0)
+	# back yard: car storage lot or containers + sheds
+	var by := sv + d + 6
+	if f.D - by > 36:
+		if rng.randf() < 0.5:
+			CityProps.car_park(f, 4, by, f.W - 8, f.D - by - 4, rng, CAR_RATE, 3)
+		else:
+			var along := f.W >= 60
+			CityProps.container_stack(f, 6, by + 4, (f.W - 12) / (26 if along else 11), mini((f.D - by - 8) / (11 if along else 26), 6), 2, along, rng)
+		f.fence(0, f.D - 1, f.W, true, Pal.METAL, 8)
 
 static func tank_farm(f: CityFrame, rng: RandomNumberGenerator) -> void:
 	var name := _company(rng, ["Fuel Depot", "Oil Terminal", "Chemical Storage", "Gas Co"])

@@ -5,7 +5,7 @@ extends Node
 const RATE := 22050
 
 var sounds := {}          # name -> AudioStreamWAV
-var ready := false
+var is_ready := false
 var _pool3d: Array[AudioStreamPlayer3D] = []
 var _pool2d: Array[AudioStreamPlayer] = []
 var _music: AudioStreamPlayer
@@ -37,13 +37,20 @@ func _ready() -> void:
 	_music = AudioStreamPlayer.new()
 	_music.bus = "Music"
 	add_child(_music)
+	if DisplayServer.get_name() == "headless":
+		return   # no audio in headless tools/tests
 	_task = WorkerThreadPool.add_task(_generate_all)
 
-func _process(_dt: float) -> void:
-	if not ready and _task >= 0 and WorkerThreadPool.is_task_completed(_task):
+func _exit_tree() -> void:
+	if _task >= 0:
 		WorkerThreadPool.wait_for_task_completion(_task)
 		_task = -1
-		ready = true
+
+func _process(_dt: float) -> void:
+	if not is_ready and _task >= 0 and WorkerThreadPool.is_task_completed(_task):
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+		is_ready = true
 		if _music_name != "":
 			var n := _music_name
 			_music_name = ""
@@ -52,7 +59,7 @@ func _process(_dt: float) -> void:
 # ---------------------------------------------------------------- playback
 
 func play(name: String, pos: Variant = null, vol_db := 0.0, pitch := 1.0, rand_pitch := 0.08) -> void:
-	if not ready or not sounds.has(name):
+	if not is_ready or not sounds.has(name):
 		return
 	var pr := pitch * (1.0 + _rng.randf_range(-rand_pitch, rand_pitch))
 	if pos is Vector3:
@@ -94,14 +101,14 @@ func loop_player(name: String, parent: Node, vol_db := 0.0) -> AudioStreamPlayer
 func _start_loop(p: AudioStreamPlayer3D, name: String) -> void:
 	if not is_instance_valid(p):
 		return
-	if not ready:
+	if not is_ready:
 		get_tree().create_timer(0.5).timeout.connect(_start_loop.bind(p, name))
 		return
 	p.stream = sounds.get(name)
 	p.play()
 
 func music(name: String) -> void:
-	if not ready:
+	if not is_ready:
 		_music_name = name
 		return
 	if _music_name == name and _music.playing:

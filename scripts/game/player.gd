@@ -54,7 +54,7 @@ func setup(g: Node, pos: Vector3) -> void:
 	add_child(model)
 	gun = MeshInstance3D.new()
 	model.arm_r.add_child(gun)
-	gun.position = Vector3(0, -0.55, 0.15)
+	gun.position = Vector3(0, -0.5, 0.12)
 	rig = Node3D.new()
 	rig.top_level = true
 	add_child(rig)
@@ -197,6 +197,11 @@ func _physics_process(dt: float) -> void:
 				game.explode(position, 1.5 * titan_scale, {"fx": "hit"})
 				game.shake(0.25)
 	_prev_on_floor = is_on_floor()
+	# safety net: never end up buried in (or fallen through) the voxel ground
+	var fix: float = game.world.surface_fix(position, 0.3)
+	if not is_nan(fix) and fix - position.y < 8.0:
+		position.y = fix + 0.02
+		velocity.y = maxf(velocity.y, 0.0)
 	# titan stomps
 	if titan_t > 0.0:
 		titan_t -= dt
@@ -286,7 +291,7 @@ func _process(dt: float) -> void:
 	var firing := Input.is_action_pressed("fire")
 	model.animate(hv.length() / titan_scale, dt, not is_on_floor(), firing or Input.is_action_pressed("alt_fire"))
 	# fire
-	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
+	if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED or (game.hud and game.hud.wheel.visible):
 		return
 	var aim_from := cam.global_position
 	var aim_dir := -cam.global_basis.z
@@ -318,6 +323,8 @@ func shake(a: float) -> void:
 
 func enter_vehicle(v: Node) -> void:
 	vehicle = v
+	if v is PhysicsBody3D:
+		add_collision_exception_with(v)
 	v.enter(self)
 	visible = false
 	model.visible = false
@@ -330,12 +337,19 @@ func exit_vehicle() -> void:
 	if vehicle == null:
 		return
 	var p: Vector3 = vehicle.exit_point()
-	vehicle.exit()
+	var v := vehicle
+	v.exit()
 	vehicle = null
 	global_position = p
 	visible = true
-	_shape.disabled = false
 	velocity = Vector3.ZERO
+	# re-enable our capsule only after the teleport has reached the physics
+	# server, and keep ignoring the vehicle briefly so nothing gets launched
+	_shape.set_deferred("disabled", false)
+	if v is PhysicsBody3D:
+		get_tree().create_timer(1.0).timeout.connect(func():
+			if is_instance_valid(v):
+				remove_collision_exception_with(v))
 
 func _vehicle_camera(dt: float) -> void:
 	var t: Node3D = vehicle

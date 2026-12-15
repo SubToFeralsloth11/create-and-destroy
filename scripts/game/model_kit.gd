@@ -3,7 +3,12 @@ class_name ModelKit
 ## Box: [x, y, z, w, h, d, colour] in model voxels; colour = Pal index or a slot
 ## name ("shirt", "pants", "skin", "hair", "paint", "light", "glass", "eyes", "shoes").
 
-const PERSON_SCALE := 0.22
+const PERSON_SCALE := 0.14
+# joint pivots (person is 5 voxels wide incl. arms, 13 tall incl. hair)
+const LEG_L := Vector3(-1.0, 5.0, 0.0) * PERSON_SCALE
+const LEG_R := Vector3(1.0, 5.0, 0.0) * PERSON_SCALE
+const ARM_L := Vector3(-2.0, 9.0, 0.0) * PERSON_SCALE
+const ARM_R := Vector3(2.0, 9.0, 0.0) * PERSON_SCALE
 
 const PEOPLE_PAL := [
 	"d83a34", "3a72d8", "3fae5a", "f5cf3a", "ef8a2e", "8a4fd0", "ef7fb0", "f4f4f0", "2f3238", "2f8f8a", "7a2a35", "c49a6c",
@@ -83,21 +88,23 @@ static func person() -> Dictionary:
 		return _person
 	var s := PERSON_SCALE
 	_person.body = build([
-		[0, 3, 0, 4, 2, 2, "shirt"],
-		[0, 5, 0, 4, 2, 2, "skin"],
-		[0, 7, 0, 4, 1, 2, "hair"],
-		[0, 6, 0, 4, 1, 1, "hair"],
-		[0, 6, 1, 1, 1, 1, "eyes"],
-		[3, 6, 1, 1, 1, 1, "eyes"],
-	], s, Vector3(2, 0, 1))
+		[0, 5, 0, 3, 1, 2, "pants"],
+		[0, 6, 0, 3, 3, 2, "shirt"],
+		[1, 8, 1, 1, 1, 1, "skin"],
+		[0, 9, 0, 3, 3, 2, "skin"],
+		[0, 12, 0, 3, 1, 2, "hair"],
+		[0, 10, 0, 3, 2, 1, "hair"],
+		[0, 11, 1, 1, 1, 1, "eyes"],
+		[2, 11, 1, 1, 1, 1, "eyes"],
+	], s, Vector3(1.5, 0, 1))
 	_person.leg = build([
-		[0, 1, 0, 2, 2, 2, "pants"],
-		[0, 0, 0, 2, 1, 2, "shoes"],
-	], s, Vector3(1, 3, 1))
+		[0, 1, 0, 1, 4, 2, "pants"],
+		[0, 0, 0, 1, 1, 2, "shoes"],
+	], s, Vector3(0.5, 5, 1))
 	_person.arm = build([
-		[0, 1, 0, 1, 2, 2, "shirt"],
+		[0, 1, 0, 1, 3, 2, "shirt"],
 		[0, 0, 0, 1, 1, 2, "skin"],
-	], s, Vector3(0.5, 3, 1))
+	], s, Vector3(0.5, 4, 1))
 	return _person
 
 static func random_pick(rng: RandomNumberGenerator) -> Vector4:
@@ -120,10 +127,10 @@ class Person extends Node3D:
 		leg_r = ModelKit.mesh_instance(m.leg)
 		arm_l = ModelKit.mesh_instance(m.arm)
 		arm_r = ModelKit.mesh_instance(m.arm)
-		leg_l.position = Vector3(-s, 3 * s, 0)
-		leg_r.position = Vector3(s, 3 * s, 0)
-		arm_l.position = Vector3(-2.5 * s, 5 * s, 0)
-		arm_r.position = Vector3(2.5 * s, 5 * s, 0)
+		leg_l.position = ModelKit.LEG_L
+		leg_r.position = ModelKit.LEG_R
+		arm_l.position = ModelKit.ARM_L
+		arm_r.position = ModelKit.ARM_R
 		for p in [body, leg_l, leg_r, arm_l, arm_r]:
 			add_child(p)
 			p.set_instance_shader_parameter("pick", Vector4(pick.x, pick.y, pick.z, pick.w))

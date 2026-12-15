@@ -161,6 +161,12 @@ func text_c(cu: int, y: int, v: int, s: String, c: int, scale := 1, depth := 1) 
 	## Centred on cu.
 	text(cu - CityBuilder.text_width(s, scale) / 2, y, v, s, c, scale, depth)
 
+func text_back_c(cu: int, y: int, v: int, s: String, c: int, scale := 1, depth := 1) -> void:
+	## Centred letters readable from the back side (+v); (cu, v) = centre on the letter plane.
+	var tw := CityBuilder.text_width(s, scale)
+	var u0 := cu + tw / 2 - 1
+	CityProps.text(b, wx(u0, v), y, wz(u0, v), s, c, dir("+v"), scale, depth)
+
 func sign_c(cu: int, y: int, v: int, s: String, bg: int, fg: int, scale := 1) -> void:
 	## Board centred on cu; the board sits at v, letters at v - 1 (towards the street).
 	var w := CityBuilder.text_width(s, scale) + 2 * scale + 2

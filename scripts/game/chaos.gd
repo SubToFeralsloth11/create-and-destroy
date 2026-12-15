@@ -76,7 +76,8 @@ func on_destroy(stats: Dictionary, pos: Vector3) -> void:
 		return
 	var glass: int = stats.glass
 	bump_combo()
-	award(n + glass * 2.0 * (1.0 + Save.perk("glass_cannon") * 2.0), pos)
+	var ground: int = stats.get("ground", 0)
+	award((n - ground) + ground * 0.08 + glass * 2.0 * (1.0 + Save.perk("glass_cannon") * 2.0), pos)
 	Save.stats.voxels += n
 	Save.stats.glass += glass
 	_progress("voxels", n)
@@ -120,7 +121,7 @@ func collapse(id: int) -> void:
 	collapsed[id] = true
 	var b: Dictionary = game.city.buildings[id - 1]
 	var sz: Vector3i = b.max - b.min
-	var bonus := 400.0 + sz.x * sz.y * sz.z * 0.05
+	var bonus := 300.0 + 2.0 * (sz.x + sz.z) * 2.0 * sz.y * 0.25
 	var ctr := (Vector3(b.min) + Vector3(b.max)) * 0.5 * Vox.VS
 	game.collapse_building(id)
 	bump_combo(5)

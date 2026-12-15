@@ -119,19 +119,21 @@ func explode(pos: Vector3, radius: float, opts := {}) -> Dictionary:
 func hit_entities(pos: Vector3, radius: float, force: float) -> void:
 	if crowd:
 		crowd.blast(pos, radius * 1.6, force)
-	for v in vehicles:
+	if traffic:
+		traffic.blast(pos, radius, force)
+	for v in vehicles.duplicate():
 		if is_instance_valid(v) and v.global_position.distance_to(pos) < radius + v.size_radius():
 			v.blast(pos, force)
 
 func pull_entities(pos: Vector3, radius: float, force: float) -> void:
 	if crowd:
 		crowd.blast(pos, radius, -force)
-	for v in vehicles:
+	for v in vehicles.duplicate():
 		if is_instance_valid(v) and v.global_position.distance_to(pos) < radius:
 			v.blast(pos, -force * 0.3)
 
 func entity_at(pos: Vector3, r: float) -> bool:
-	for v in vehicles:
+	for v in vehicles.duplicate():
 		if is_instance_valid(v) and not v.is_driven_by_player() and v.global_position.distance_to(pos) < r + v.size_radius() * 0.6:
 			return true
 	return false
@@ -139,8 +141,8 @@ func entity_at(pos: Vector3, r: float) -> bool:
 func nearest_vehicle(pos: Vector3, r: float) -> Node:
 	var best: Node = null
 	var bd := r
-	for v in vehicles:
-		if is_instance_valid(v) and not v.wrecked:
+	for v in vehicles.duplicate():
+		if is_instance_valid(v) and not v.wrecked and v.get("enterable") != false:
 			var d: float = v.global_position.distance_to(pos) - v.size_radius() * 0.5
 			if d < bd:
 				bd = d
@@ -234,13 +236,13 @@ func _on_building_cleared(id: int) -> void:
 		cols = [Pal.CONC]
 	var w := mx.x - mn.x
 	var d := mx.z - mn.z
-	var h := clampi((mx.y - mn.y) / 6, 4, 36)
-	var n := clampi(w * d / 900, 2, 12)
+	var h := clampi((mx.y - mn.y) / 8, 4, 24)
+	var n := clampi(w * d / 3000, 2, 6)
 	for k in n:
-		var rw := randi_range(maxi(w / 3, 6), maxi(w * 2 / 3, 8))
-		var rd := randi_range(maxi(d / 3, 6), maxi(d * 2 / 3, 8))
+		var rw := randi_range(maxi(w / 4, 6), maxi(w / 2, 8))
+		var rd := randi_range(maxi(d / 4, 6), maxi(d / 2, 8))
 		var x := mn.x + randi_range(0, maxi(w - rw, 0))
 		var z := mn.z + randi_range(0, maxi(d - rd, 0))
 		var c1: int = cols[randi() % cols.size()]
 		var c2: int = cols[randi() % cols.size()]
-		world.stamp(Vox.SH_ELL, Vox.F_NOISE, x, mn.y - h / 2, z, rw, h, rd, c1, c2 if c2 != c1 else Pal.CONC_D, 90)
+		world.stamp_async(Vox.SH_ELL, Vox.F_NOISE, x, mn.y - h / 2, z, rw, h, rd, c1, c2 if c2 != c1 else Pal.CONC_D, 90)

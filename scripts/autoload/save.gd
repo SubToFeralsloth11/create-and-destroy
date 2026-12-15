@@ -1,7 +1,7 @@
 extends Node
 ## Persistent progression + settings (autoload "Save").
 
-const PATH := "user://save.json"
+var PATH := "user://bot_save.json" if "--bot" in OS.get_cmdline_user_args() else "user://save.json"
 
 signal changed
 
@@ -118,7 +118,7 @@ func _setup_input() -> void:
 		"camera": [KEY_V], "pause": [KEY_ESCAPE, KEY_P], "map": [KEY_M], "reload": [KEY_R], "horn": [KEY_H],
 		"slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3], "slot4": [KEY_4], "slot5": [KEY_5],
 		"slot6": [KEY_6], "slot7": [KEY_7], "slot8": [KEY_8], "slot9": [KEY_9], "slot10": [KEY_0],
-		"slot11": [KEY_MINUS], "slot12": [KEY_EQUAL], "time": [KEY_T],
+		"weapon_wheel": [KEY_Z], "slot11": [KEY_MINUS], "slot12": [KEY_EQUAL], "time": [KEY_T],
 	}
 	for a in keys:
 		if not InputMap.has_action(a):
@@ -127,7 +127,7 @@ func _setup_input() -> void:
 			var e := InputEventKey.new()
 			e.physical_keycode = k
 			InputMap.action_add_event(a, e)
-	for a in [["fire", MOUSE_BUTTON_LEFT], ["alt_fire", MOUSE_BUTTON_RIGHT], ["next_weapon", MOUSE_BUTTON_WHEEL_DOWN], ["prev_weapon", MOUSE_BUTTON_WHEEL_UP]]:
+	for a in [["weapon_wheel", MOUSE_BUTTON_MIDDLE], ["fire", MOUSE_BUTTON_LEFT], ["alt_fire", MOUSE_BUTTON_RIGHT], ["next_weapon", MOUSE_BUTTON_WHEEL_DOWN], ["prev_weapon", MOUSE_BUTTON_WHEEL_UP]]:
 		if not InputMap.has_action(a[0]):
 			InputMap.add_action(a[0])
 		var m := InputEventMouseButton.new()
