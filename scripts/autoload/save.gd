@@ -114,7 +114,7 @@ func _setup_input() -> void:
 	var keys := {
 		"move_forward": [KEY_W, KEY_UP], "move_back": [KEY_S, KEY_DOWN], "move_left": [KEY_A, KEY_LEFT],
 		"move_right": [KEY_D, KEY_RIGHT], "jump": [KEY_SPACE], "sprint": [KEY_SHIFT], "crouch": [KEY_CTRL, KEY_C],
-		"interact": [KEY_E], "power": [KEY_Q], "titan": [KEY_G], "shop": [KEY_TAB, KEY_B], "create": [KEY_X],
+		"interact": [KEY_E], "power": [KEY_Q], "slam": [KEY_F], "titan": [KEY_G], "shop": [KEY_TAB, KEY_B], "create": [KEY_X],
 		"camera": [KEY_V], "pause": [KEY_ESCAPE, KEY_P], "map": [KEY_M], "reload": [KEY_R], "horn": [KEY_H],
 		"slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3], "slot4": [KEY_4], "slot5": [KEY_5],
 		"slot6": [KEY_6], "slot7": [KEY_7], "slot8": [KEY_8], "slot9": [KEY_9], "slot10": [KEY_0],
