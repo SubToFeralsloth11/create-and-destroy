@@ -328,10 +328,10 @@ func sign_board(x: int, y: int, z: int, s: String, bg: int, fg: int, facing: Str
 	var tw := text_width(s, scale)
 	var w := tw + 2 * scale + 2
 	var h := 5 * scale + 2 * scale
-	var dir := {"+z": Vector2i(1, 0), "-z": Vector2i(-1, 0), "-x": Vector2i(0, 1), "+x": Vector2i(0, -1)}[facing]
+	var dir: Vector2i = {"+z": Vector2i(1, 0), "-z": Vector2i(-1, 0), "-x": Vector2i(0, 1), "+x": Vector2i(0, -1)}[facing]
 	var bx := x if dir.x >= 0 else x - w + 1
 	var bz := z if dir.y >= 0 else z - w + 1
-	var front := {"+z": Vector2i(0, 1), "-z": Vector2i(0, -1), "-x": Vector2i(-1, 0), "+x": Vector2i(1, 0)}[facing]
+	var front: Vector2i = {"+z": Vector2i(0, 1), "-z": Vector2i(0, -1), "-x": Vector2i(-1, 0), "+x": Vector2i(1, 0)}[facing]
 	if dir.x != 0:
 		box(bx, y, z, w, h, 1, bg)
 	else:
