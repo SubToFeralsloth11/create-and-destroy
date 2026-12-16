@@ -1,7 +1,7 @@
 class_name Game
 extends Node3D
 ## One play session in one city. Wires the world, player, systems and UI,
-## and owns the shared destruction entry points (explode, collapse...).
+## and owns the shared destruction entry points (explode, support checks...).
 
 signal loaded
 
@@ -20,7 +20,6 @@ var hud: Hud
 var vehicles: Array[Node] = []
 var paused := false
 var is_loaded := false
-var _proxies: Array = []
 var _flash := 0.0
 
 func setup(c: CityBuilder) -> void:
@@ -29,7 +28,7 @@ func setup(c: CityBuilder) -> void:
 	world = VoxelWorld.new()
 	add_child(world)
 	world.setup(city)
-	world.building_cleared.connect(_on_building_cleared)
+	world.island_broken.connect(_on_island_broken)
 	env = GameEnv.new()
 	add_child(env)
 	env.setup(world, {"view": Save.settings.view, "shadows": Save.settings.shadows, "ssao": Save.settings.ssao})
@@ -81,9 +80,6 @@ func _p__process(dt: float) -> void:
 	if _flash > 0.0:
 		_flash = maxf(_flash - dt * 1.5, 0.0)
 		world.flash(_flash * 2.0)
-	for i in range(_proxies.size() - 1, -1, -1):
-		if _step_proxy(_proxies[i], dt):
-			_proxies.remove_at(i)
 
 func safe_spawn() -> Vector3:
 	return city.player_spawn * Vox.VS + Vector3(0, 1.0, 0)
@@ -129,6 +125,8 @@ func _explode(pos: Vector3, radius: float, opts: Dictionary) -> Dictionary:
 			var d := player.global_position.distance_to(pos)
 			player.shake(clampf(radius * 0.25 / maxf(d * 0.08, 1.0), 0.0, 1.0))
 	chaos.on_destroy(st, pos)
+	if st.removed > 0:
+		_check_support(pos, radius, st)
 	return st
 
 func hit_entities(pos: Vector3, radius: float, force: float) -> void:
@@ -195,79 +193,47 @@ func flash_screen(a: float) -> void:
 	if hud:
 		hud.flash(a)
 
-# ---------------------------------------------------------------- collapse
+# ---------------------------------------------------------------- structural support
 
-func collapse_building(id: int) -> void:
-	var b: Dictionary = city.buildings[id - 1]
-	var mn: Vector3i = b.min
-	var mx: Vector3i = b.max
-	var arr := FarLod.build_prims(city, b.p0, b.p1, mn)
-	var size := Vector3(mx - mn) * Vox.VS
-	var base := Vector3(mn) * Vox.VS
-	if not arr.is_empty():
-		var a := []
-		a.resize(Mesh.ARRAY_MAX)
-		a[Mesh.ARRAY_VERTEX] = arr[0]
-		a[Mesh.ARRAY_NORMAL] = arr[1]
-		a[Mesh.ARRAY_COLOR] = arr[2]
-		a[Mesh.ARRAY_INDEX] = arr[3]
-		var m := ArrayMesh.new()
-		m.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, a)
-		var pivot := Node3D.new()
-		pivot.position = base + Vector3(size.x * 0.5, 0, size.z * 0.5)
-		add_child(pivot)
-		var mi := MeshInstance3D.new()
-		mi.mesh = m
-		mi.material_override = world.material
-		mi.position = -Vector3(size.x * 0.5, 0, size.z * 0.5)
-		pivot.add_child(mi)
-		var tilt := Vector3(randf_range(-1, 1), 0, randf_range(-1, 1)).normalized()
-		_proxies.append({"node": pivot, "t": 0.0, "size": size, "tilt": tilt, "dur": clampf(2.0 + size.y * 0.03, 2.5, 6.0)})
-	world.clear_building(id)
-	Sfx.play("crumble", base + size * 0.5, 6.0)
-	Sfx.play("boom_big", base + Vector3(size.x * 0.5, 0, size.z * 0.5), 0.0, 0.6)
-	fx.dust(base + Vector3(size.x * 0.5, 0, size.z * 0.5), Vector3(size.x * 1.3, 4.0, size.z * 1.3), clampi(int(size.x * size.z * 0.05), 20, 160))
-	shake(0.7)
+func _check_support(pos: Vector3, radius: float, st: Dictionary) -> void:
+	## After a hole is made, ask the world which blocks around it lost support.
+	var c := Vox.w2v(pos)
+	var r := int(radius / Vox.VS) + 2
+	var seeds := PackedInt32Array()
+	for dy in [-1, 0, 1]:
+		for dz in [-1, 0, 1]:
+			for dx in [-1, 0, 1]:
+				if dx == 0 and dy == 0 and dz == 0:
+					continue
+				var d := Vector3(dx, dy, dz).normalized() * r
+				seeds.append_array([c.x + int(d.x), c.y + int(d.y), c.z + int(d.z)])
+	seeds.append_array([c.x, c.y + r + 1, c.z])
+	var mn := c - Vector3i(r + 40, r + 40, r + 40)
+	var mx := c + Vector3i(r + 41, r + 41, r + 41)
+	for id in st.buildings:
+		var b: Dictionary = city.buildings[id - 1]
+		var bmn: Vector3i = b.min
+		var bmx: Vector3i = b.max
+		mn = Vector3i(mini(mn.x, bmn.x - 2), mini(mn.y, bmn.y), mini(mn.z, bmn.z - 2))
+		mx = Vector3i(maxi(mx.x, bmx.x + 2), maxi(mx.y, bmx.y + 8), maxi(mx.z, bmx.z + 2))
+	# reach up to the top of anything standing in the region (incl. player builds)
+	mx.y = maxi(mx.y, world.column_top(mn, mx) + 2)
+	# keep the region bounded (~40M voxels); wider areas count as attached at the edge
+	var sy := mx.y - mn.y
+	var half := int(sqrt(40000000.0 / maxf(sy, 1))) / 2
+	mn = Vector3i(maxi(mn.x, c.x - half), mn.y, maxi(mn.z, c.z - half))
+	mx = Vector3i(mini(mx.x, c.x + half), mx.y, mini(mx.z, c.z + half))
+	world.request_support(mn, mx, seeds)
 
-func _step_proxy(p: Dictionary, dt: float) -> bool:
-	p.t += dt
-	var f: float = p.t / p.dur
-	var n: Node3D = p.node
-	var size: Vector3 = p.size
-	n.position.y -= dt * (size.y * 0.35) * (0.3 + f * 1.6)
-	var ax: Vector3 = p.tilt.cross(Vector3.UP)
-	n.rotation = ax * f * 0.25
-	if randf() < 0.5:
-		fx.dust(n.position, Vector3(size.x * 1.1, 1.0, size.z * 1.1), 2)
-	if randf() < 0.25:
-		var e := Vector3(randf_range(-0.5, 0.5) * size.x, randf() * 3.0, randf_range(-0.5, 0.5) * size.z)
-		fx.chunk_burst(n.position + e + Vector3(0, 1, 0), Color(0.6, 0.58, 0.55), 6, 6.0, 0.5)
-	if f >= 1.0:
-		n.queue_free()
-		return true
-	return false
-
-func _on_building_cleared(id: int) -> void:
-	## Rubble mounds in the footprint, coloured like the building.
-	var b: Dictionary = city.buildings[id - 1]
-	var mn: Vector3i = b.min
-	var mx: Vector3i = b.max
-	var cols: Array[int] = []
-	for i in range(b.p0, mini(b.p1, b.p0 + 12)):
-		var o := i * CityBuilder.STRIDE
-		if (city.prims[o + 8] >> 4) != Vox.F_AIR:
-			cols.append(city.prims[o + 6])
-	if cols.is_empty():
-		cols = [Pal.CONC]
-	var w := mx.x - mn.x
-	var d := mx.z - mn.z
-	var h := clampi((mx.y - mn.y) / 8, 4, 24)
-	var n := clampi(w * d / 3000, 2, 6)
-	for k in n:
-		var rw := randi_range(maxi(w / 4, 6), maxi(w / 2, 8))
-		var rd := randi_range(maxi(d / 4, 6), maxi(d / 2, 8))
-		var x := mn.x + randi_range(0, maxi(w - rw, 0))
-		var z := mn.z + randi_range(0, maxi(d - rd, 0))
-		var c1: int = cols[randi() % cols.size()]
-		var c2: int = cols[randi() % cols.size()]
-		world.stamp_async(Vox.SH_ELL, Vox.F_NOISE, x, mn.y - h / 2, z, rw, h, rd, c1, c2 if c2 != c1 else Pal.CONC_D, 90)
+func _on_island_broken(isl: Dictionary) -> void:
+	var n: int = isl.count
+	if n < 3:
+		return
+	var f := FallingChunk.new()
+	add_child(f)
+	f.setup(self, isl)
+	var ctr := (Vector3(isl.min) + Vector3(isl.max)) * 0.5 * Vox.VS
+	if n > 2000:
+		chaos.bump_combo(3)
+		chaos.award(minf(n * 0.25, 80000.0), ctr, "STRUCTURE FAILURE", 1 if n < 60000 else 2)
+	chaos.add_structural_damage(ctr, isl.min, isl.max, n)

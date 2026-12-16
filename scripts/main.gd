@@ -2,7 +2,7 @@ extends Node
 ## App flow: main menu -> loading screen -> game, plus rebirth restarts.
 
 const TIPS := [
-	"Knock out a building's ground floor and the whole thing comes down.",
+	"Cut through a tower's base and the whole top breaks off and falls.",
 	"Glass is fragile: it shatters from further away and is worth extra Chaos.",
 	"Keep destroying to build your combo. Higher combos multiply everything.",
 	"Hold M to open the city map. The airport is in the south-west.",
@@ -149,7 +149,7 @@ func _open_help() -> void:
 	for line in [
 		"You start in a huge voxel city with a sledgehammer. Everything is made of voxels, and every voxel can be destroyed.",
 		"Destruction earns CHAOS. Spend it in the Arsenal (TAB) on 12 weapons, 5 powers, vehicles and upgrades.",
-		"Wreck a building's base and it collapses for a huge bonus. Chain destruction quickly to build a combo multiplier.",
+		"Blast away a building's supports and everything above breaks off and falls. Wrecked buildings pay a huge bonus. Chain destruction quickly to build a combo multiplier.",
 		"Hijack any car (E), fly the planes at the airport, sail a boat in the harbour or spawn tanks and jets.",
 		"CREATE mode (X) lets you build with voxels and spawn barrels, towers, castles and ramps.",
 		"Complete challenges for bonus Chaos. When you've earned enough, REBIRTH for Stars and a brand new city.",

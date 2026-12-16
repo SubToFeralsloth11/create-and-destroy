@@ -1,12 +1,13 @@
 class_name Chaos
 extends Node
-## The destruction economy: Chaos points, combos, building damage and
-## collapse, challenges and rebirth.
+## The destruction economy: Chaos points, combos, building damage,
+## challenges and rebirth.
 
 signal popup(text: String, value: float, pos: Vector3, kind: int)   # kind: 0 small, 1 big, 2 huge
 signal combo_changed(combo: int, mult: float, frac: float)
 signal challenge_done(text: String, reward: float)
 signal banner(title: String, sub: String)
+signal building_wrecked(id: int)
 
 const COMBO_TIME := 2.6
 
@@ -15,7 +16,7 @@ var combo := 0
 var combo_t := 0.0
 var combo_chaos := 0.0
 var damage := {}
-var collapsed := {}
+var wrecked := {}
 var _pending_pop := 0.0
 var _pending_pos := Vector3.ZERO
 var _pop_t := 0.0
@@ -91,51 +92,47 @@ func on_destroy(stats: Dictionary, pos: Vector3) -> void:
 	_progress("voxels", n)
 	_progress("glass", glass)
 	for id in stats.buildings:
-		if collapsed.has(id):
-			continue
 		var st: Array = stats.buildings[id]
-		var d: Array = damage.get(id, [0, 0])
-		d[0] += st[0]
-		d[1] += st[1]
-		damage[id] = d
-		_check_collapse(id)
+		_damage(id, st[0])
+
+func _damage(id: int, n: int) -> void:
+	damage[id] = int(damage.get(id, 0)) + n
+	if not wrecked.has(id) and building_health(id) <= 0.0:
+		wreck(id)
+
+func add_structural_damage(_pos: Vector3, mn: Vector3i, mx: Vector3i, n: int) -> void:
+	## Blocks that broke off count towards the buildings they came from.
+	var ids: Array[int] = game.world.buildings_near(mn, mx - Vector3i.ONE)
+	if ids.is_empty():
+		return
+	for id in ids:
+		_damage(id, n / ids.size())
 
 func building_health(id: int) -> float:
-	## 1.0 = untouched, 0.0 = about to fall.
-	if collapsed.has(id):
+	## Integrity: 1.0 = untouched, 0.0 = wrecked (most of its shell is gone).
+	if wrecked.has(id):
 		return 0.0
-	var t := _thresholds(id)
-	var d: Array = damage.get(id, [0, 0])
-	return clampf(1.0 - maxf(d[0] / t.x, d[1] / t.y), 0.0, 1.0)
+	return clampf(1.0 - float(damage.get(id, 0)) / _shell(id), 0.0, 1.0)
 
-func _thresholds(id: int) -> Vector2:
+func _shell(id: int) -> float:
+	## Rough count of a building's solid voxels (walls + floors), the wreck target.
 	var b: Dictionary = game.city.buildings[id - 1]
 	var sz: Vector3i = b.max - b.min
 	var perim := 2 * (sz.x + sz.z)
 	var shell := float(perim * 2 * sz.y + sz.x * sz.z * maxi(sz.y / 12, 1))
-	var base := float(perim * 2 * mini(sz.y, 16))
-	var soft := 1.0 - 0.12 * Save.level("fragile")
-	return Vector2(maxf(shell * 0.16 * soft, 300.0), maxf(base * 0.3 * soft, 120.0))
+	return maxf(shell * 0.45 * (1.0 - 0.1 * Save.level("fragile")), 400.0)
 
-func _check_collapse(id: int) -> void:
-	var t := _thresholds(id)
-	var d: Array = damage[id]
-	if d[0] >= t.x or d[1] >= t.y:
-		collapse(id)
-
-func collapse(id: int) -> void:
-	if collapsed.has(id):
-		return
-	collapsed[id] = true
+func wreck(id: int) -> void:
+	wrecked[id] = true
 	var b: Dictionary = game.city.buildings[id - 1]
 	var sz: Vector3i = b.max - b.min
 	var bonus := 300.0 + 2.0 * (sz.x + sz.z) * 2.0 * sz.y * 0.25
 	var ctr := (Vector3(b.min) + Vector3(b.max)) * 0.5 * Vox.VS
-	game.collapse_building(id)
 	bump_combo(5)
-	award(bonus, ctr, "%s COLLAPSED!" % String(b.label).to_upper(), 2)
+	award(bonus, ctr, "%s WRECKED!" % String(b.label).to_upper(), 2)
 	Save.stats.buildings += 1
 	_progress("buildings", 1)
+	building_wrecked.emit(id)
 
 func event(kind: String, pos: Vector3) -> void:
 	## Non-voxel destruction: "car", "person", "plane".

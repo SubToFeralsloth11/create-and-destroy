@@ -273,7 +273,7 @@ func _stats_tab() -> void:
 	var rows := [
 		["Lifetime Chaos", Catalog.fmt(Save.lifetime_chaos)], ["Rank", Catalog.rank(Save.lifetime_chaos)[1]],
 		["Voxels destroyed", Catalog.fmt(s.voxels)], ["Glass shattered", Catalog.fmt(s.glass)],
-		["Buildings collapsed", Catalog.fmt(s.buildings)], ["Vehicles wrecked", Catalog.fmt(s.cars)],
+		["Buildings wrecked", Catalog.fmt(s.buildings)], ["Vehicles wrecked", Catalog.fmt(s.cars)],
 		["Aircraft downed", Catalog.fmt(s.planes)], ["People sent flying", Catalog.fmt(s.people)],
 		["Best combo", "x%d" % int(s.best_combo)], ["Challenges done", Catalog.fmt(s.get("challenges_done", 0))],
 		["Rebirths", str(Save.rebirths)], ["Stars earned", str(Save.stars_total)],

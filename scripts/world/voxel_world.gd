@@ -58,8 +58,13 @@ var _far_done := 0
 var _tick := 0
 var _bld_cells := {}         # cell index -> Array[int] building ids
 var _clear_ops: Array = []   # [key, min, max, building_id]
-var _edit_pending := {}      # building id -> clear jobs in flight
 var _tasks: Array[int] = []
+
+# ---- structural support
+signal island_broken(island: Dictionary)
+var _sup_pending: Array = []     # [mn, mx, seeds]
+var _sup_busy := false
+var _sup_t := 0.0
 
 func _add_task(c: Callable) -> void:
 	_tasks.append(WorkerThreadPool.add_task(c, true))
@@ -79,7 +84,6 @@ func _exit_tree() -> void:
 		WorkerThreadPool.wait_for_task_completion(id)
 	_tasks.clear()
 
-signal building_cleared(id: int)
 
 var debug_spikes := "--bot" in OS.get_cmdline_user_args()
 
@@ -160,6 +164,7 @@ func _p__process(_dt: float) -> void:
 	_apply_results()
 	var t3 := Time.get_ticks_usec()
 	_process_clears()
+	_support_tick()
 	var t4 := Time.get_ticks_usec()
 	if _tick % 3 == 0:
 		_update_collision()
@@ -407,8 +412,9 @@ func _apply_results() -> void:
 		_mutex.unlock()
 		if r.is_empty():
 			break
-		_jobs -= 1
-		stat_jobs[r[0]] += 1
+		if r[0] != 4:
+			_jobs -= 1
+			stat_jobs[r[0]] += 1
 		match r[0]:
 			0:
 				_apply_far(r[1], r[2])
@@ -422,7 +428,9 @@ func _apply_results() -> void:
 			2:
 				_apply_mesh(r[1], r[2], r[3])
 			3:
-				_apply_edit(r[1], r[2], r[3], r[4], r[5])
+				_apply_edit(r[1], r[2], r[3], r[4])
+			4:
+				_apply_support(r[1])
 		if Time.get_ticks_msec() - t0 > APPLY_BUDGET_MS:
 			break
 
@@ -801,88 +809,33 @@ func stamp_async(shape: int, fill: int, x: int, y: int, z: int, w: int, h: int, 
 			for kx in range(x >> 5, ((x1 - 1) >> 5) + 1):
 				_clear_ops.append(["stamp", Vector3i(kx, ky, kz), [x, y, z, x1, y1, z1, shape, fill, c, c2, param]])
 
-func clear_building(id: int) -> void:
-	## Queue removal of every voxel inside a building's bounds (spread over frames).
-	var b: Dictionary = city.buildings[id - 1]
-	var mn: Vector3i = b.min
-	var mx: Vector3i = b.max
-	for ky in range(mn.y >> 5, ((mx.y - 1) >> 5) + 1):
-		for kz in range(mn.z >> 5, ((mx.z - 1) >> 5) + 1):
-			for kx in range(mn.x >> 5, ((mx.x - 1) >> 5) + 1):
-				_clear_ops.append([Vector3i(kx, ky, kz), mn, mx, id])
-	_clear_ops.append([null, mn, mx, id])
-
 func _process_clears() -> void:
-	## Collapse clears and rubble stamps run on worker threads, one chunk per job.
+	## Rubble / falling-block stamps run on worker threads, one chunk per job.
 	var started := 0
 	while not _clear_ops.is_empty() and _jobs < MAX_JOBS and started < 12:
-		var op: Array = _clear_ops[0]
-		if op[0] == null:
-			if int(_edit_pending.get(op[3], 0)) > 0:
-				return   # wait until this building's clears have landed
-			_clear_ops.pop_front()
-			_edit_pending.erase(op[3])
-			building_cleared.emit(op[3])
-			continue
-		_clear_ops.pop_front()
-		var stamp: bool = op[0] is String
-		var k: Vector3i = op[1] if stamp else op[0]
-		var ch := _data_for(k, stamp)
+		var op: Array = _clear_ops.pop_front()
+		var k: Vector3i = op[1]
+		var ch := _data_for(k, true)
 		if ch == null:
 			continue
-		if ch.data.is_empty() and not stamp:
-			continue
-		var bid: int = 0 if stamp else op[3]
-		if bid != 0:
-			_edit_pending[bid] = int(_edit_pending.get(bid, 0)) + 1
 		_jobs += 1
 		started += 1
-		_add_task(_job_edit.bind(op, k, ch.data, ch.dver, bid))
+		_add_task(_job_edit.bind(op, k, ch.data, ch.dver))
 
-func _job_edit(op: Array, k: Vector3i, src: PackedByteArray, version: int, bid: int) -> void:
+func _job_edit(op: Array, k: Vector3i, src: PackedByteArray, version: int) -> void:
 	var data := src.duplicate()   # packed arrays are shared by reference; never write the live chunk here
-	if op[0] is String:
-		if data.is_empty():
-			data.resize(Vox.CS3)
-		var a: Array = op[2]
-		Raster._raster(data, k.x << 5, k.y << 5, k.z << 5, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
-	else:
-		data = _cleared(data, k, op[1], op[2])
+	if data.is_empty():
+		data.resize(Vox.CS3)
+	var a: Array = op[2]
+	Raster._raster(data, k.x << 5, k.y << 5, k.z << 5, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
 	_mutex.lock()
-	_results.append([3, k, data, version, bid, op])
+	_results.append([3, k, data, version, op])
 	_mutex.unlock()
 
-static func _cleared(data: PackedByteArray, k: Vector3i, mn: Vector3i, mx: Vector3i) -> PackedByteArray:
-	var bx := k.x << 5
-	var by := k.y << 5
-	var bz := k.z << 5
-	var x0 := maxi(mn.x, bx) - bx
-	var y0 := maxi(mn.y, by) - by
-	var z0 := maxi(mn.z, bz) - bz
-	var x1 := mini(mx.x, bx + 32) - bx
-	var y1 := mini(mx.y, by + 32) - by
-	var z1 := mini(mx.z, bz + 32) - bz
-	if x1 <= x0 or y1 <= y0 or z1 <= z0:
-		return data
-	if x0 == 0 and z0 == 0 and x1 == 32 and z1 == 32:
-		if y0 == 0 and y1 == 32:
-			return PackedByteArray()
-		var zeros := PackedByteArray()
-		zeros.resize((y1 - y0) << 10)
-		return data.slice(0, y0 << 10) + zeros + data.slice(y1 << 10)
-	for y in range(y0, y1):
-		for z in range(z0, z1):
-			var row := (y << 10) | (z << 5)
-			for x in range(x0, x1):
-				data[row | x] = 0
-	return data
-
-func _apply_edit(k: Vector3i, data: PackedByteArray, version: int, bid: int, op: Array) -> void:
+func _apply_edit(k: Vector3i, data: PackedByteArray, version: int, op: Array) -> void:
 	if not data.is_empty() and data.size() != Vox.CS3:
 		push_error("edit produced %d bytes for %s op %s" % [data.size(), k, str(op.slice(0, 1))])
 		data = PackedByteArray()
-	if bid != 0:
-		_edit_pending[bid] = int(_edit_pending.get(bid, 1)) - 1
 	var ch: Chunk = chunks.get(k)
 	if ch == null:
 		return
@@ -953,3 +906,97 @@ func ground_y(x: float, z: float, from_y: float) -> float:
 
 func in_water(p: Vector3) -> bool:
 	return p.x / Vox.VS >= city.water_x and p.y < Vox.WATER_Y * Vox.VS
+
+# ---------------------------------------------------------------- structural support
+
+func column_top(mn: Vector3i, mx: Vector3i) -> int:
+	## Highest voxel y that may be solid over the xz area (city prims + edits).
+	var top := 0
+	for cz in range(maxi(mn.z >> 7, 0), mini(((mx.z - 1) >> 7) + 1, Vox.CELLS)):
+		for cx in range(maxi(mn.x >> 7, 0), mini(((mx.x - 1) >> 7) + 1, Vox.CELLS)):
+			var c := cells[cx + cz * Vox.CELLS]
+			top = maxi(top, maxi(city.cell_top[c.idx], (c.max_edit + 1) * Vox.CS))
+	return mini(top, Vox.WY)
+
+func request_support(mn: Vector3i, mx: Vector3i, seeds: PackedInt32Array) -> void:
+	## Queue a support check of region [mn, mx) starting from the seed voxels.
+	mn = Vector3i(maxi(mn.x, 0), maxi(mn.y, 1), maxi(mn.z, 0))
+	mx = Vector3i(mini(mx.x, Vox.WX), mini(mx.y, Vox.WY), mini(mx.z, Vox.WZ))
+	if mx.x <= mn.x or mx.y <= mn.y or mx.z <= mn.z or seeds.is_empty():
+		return
+	# merge with an overlapping pending request
+	for p in _sup_pending:
+		var a: Vector3i = p[0]
+		var b: Vector3i = p[1]
+		if a.x < mx.x and mn.x < b.x and a.y < mx.y and mn.y < b.y and a.z < mx.z and mn.z < b.z:
+			p[0] = Vector3i(mini(a.x, mn.x), mini(a.y, mn.y), mini(a.z, mn.z))
+			p[1] = Vector3i(maxi(b.x, mx.x), maxi(b.y, mx.y), maxi(b.z, mx.z))
+			if p[2].size() < 600:
+				p[2].append_array(seeds)
+			return
+	_sup_pending.append([mn, mx, seeds])
+
+func _support_tick() -> void:
+	_sup_t -= get_process_delta_time()
+	if _sup_busy or _sup_pending.is_empty() or _sup_t > 0.0:
+		return
+	_sup_t = 0.15
+	var p: Array = _sup_pending.pop_front()
+	var mn: Vector3i = p[0]
+	var mx: Vector3i = p[1]
+	var chunks_in := {}
+	var dvers := {}
+	for ky in range(mn.y >> 5, ((mx.y - 1) >> 5) + 1):
+		for kz in range(mn.z >> 5, ((mx.z - 1) >> 5) + 1):
+			for kx in range(mn.x >> 5, ((mx.x - 1) >> 5) + 1):
+				var k := Vector3i(kx, ky, kz)
+				var ch: Chunk = chunks.get(k)
+				if ch != null and ch.state >= 2:
+					chunks_in[k] = ch.data
+					dvers[k] = ch.dver
+				else:
+					dvers[k] = -1
+	_sup_busy = true
+	var job := {"mn": mn, "mx": mx, "seeds": p[2], "chunks": chunks_in, "city": city}
+	_add_task(func():
+		var t0 := Time.get_ticks_msec()
+		var r := Support.run(job)
+		r["ms"] = Time.get_ticks_msec() - t0
+		r["dvers"] = dvers
+		r["req"] = p
+		_mutex.lock()
+		_results.append([4, r])
+		_mutex.unlock())
+
+func _apply_support(r: Dictionary) -> void:
+	_sup_busy = false
+	if debug_spikes:
+		print("SUPPORT %d ms, region %s, islands %s" % [r.ms, str(r.req[1] - r.req[0]), str(r.islands.map(func(i): return [i.count, i.min]))])
+	var out: Dictionary = r.chunks
+	if out.is_empty():
+		return
+	var dvers: Dictionary = r.dvers
+	# the world changed under the job: check again with fresh data
+	for k: Vector3i in out:
+		var ch: Chunk = chunks.get(k)
+		var was: int = dvers.get(k, -1)
+		if (ch != null and ch.state >= 2 and ch.dver != was and not (was == -1 and ch.dver == 0)):
+			var req: Array = r.req
+			if debug_spikes:
+				print("SUPPORT stale: chunk %s dver %d was %d state %d" % [k, ch.dver, was, ch.state])
+			request_support(req[0], req[1], req[2])
+			return
+	for k: Vector3i in out:
+		var ch := _get_chunk(k)
+		ch.data = out[k]
+		if ch.state != 3:
+			ch.state = 2
+		ch.want_mesh = _cell_of(k).active
+		_touched_box(k)
+	if debug_spikes:
+		var nz := 0
+		for k: Vector3i in out:
+			nz += out[k].count(0)
+		print("SUPPORT applied %d chunks, zero voxels now %d" % [out.size(), nz])
+	for isl in r.islands:
+		island_broken.emit(isl)

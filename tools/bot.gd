@@ -85,6 +85,9 @@ func _process(dt: float) -> void:
 		return
 	if game == null or not game.is_loaded:
 		return
+	if "--supporttest" in OS.get_cmdline_user_args():
+		_support_test(dt)
+		return
 	t += dt
 	frames += 1
 	ft += dt
@@ -101,7 +104,7 @@ func _process(dt: float) -> void:
 			print("BOT !!! player below ground: y %.2f ground %.2f" % [pl.global_position.y, gy])
 		var vr := get_viewport().get_viewport_rid()
 		print("BOT perf: process %.1f ms physics %.1f ms  render cpu %.1f gpu %.1f ms  draws %d objects %d prims %dk" % [Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0, Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, RenderingServer.viewport_get_measured_render_time_cpu(vr), RenderingServer.viewport_get_measured_render_time_gpu(vr), Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME), Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME) / 1000])
-		print("BOT prof ms/frame: " + Prof.report(frames) + "  | jobs far/gen/mesh/edit " + str(game.world.stat_jobs) + " collapsed " + str(game.chaos.collapsed.size()))
+		print("BOT prof ms/frame: " + Prof.report(frames) + "  | jobs far/gen/mesh/edit " + str(game.world.stat_jobs) + " wrecked " + str(game.chaos.wrecked.size()))
 		print("BOT phys monitor %.1f ms, active bodies %d, steps/frame est" % [Performance.get_monitor(Performance.TIME_PHYSICS_PROCESS) * 1000.0, Performance.get_monitor(Performance.PHYSICS_3D_ACTIVE_OBJECTS)])
 		print("BOT t=%.1f avg %.1f ms worst %.1f ms chunks %d vehicles %d crowd %d traffic %d chaos %d" % [t, ft / frames * 1000.0, worst * 1000.0, game.world.chunks.size(), game.vehicles.size(), game.crowd.n, game.traffic.cars.size(), int(Save.chaos)])
 		log_t = 0.0
@@ -215,4 +218,37 @@ func _process(dt: float) -> void:
 				_shot("shop")
 				game.hud.shop.close()
 				print("BOT done. chaos=%d buildings=%d voxels=%d" % [int(Save.chaos), int(Save.stats.buildings), int(Save.stats.voxels)])
+				get_tree().quit()
+
+var _tower := Vector3.ZERO
+
+func _support_test(dt: float) -> void:
+	t += dt
+	var pl := game.player
+	match step:
+		0:
+			pl.yaw = PI
+			pl.pitch = 0.15
+			game.creator.spawn("tower")
+			var fwd := Basis(Vector3.UP, pl.yaw) * Vector3(0, 0, -1)
+			_tower = pl.global_position + fwd * 14.0
+			step = 1
+		1:
+			if t > 3.0:
+				_shot("support_before")
+				var base := Vector3(_tower.x, game.world.ground_y(_tower.x, _tower.z, _tower.y + 3.0) + 1.5, _tower.z)
+				for i in 12:
+					var a := TAU * i / 12.0
+					game.explode(base + Vector3(cos(a), 0, sin(a)) * 4.0, 3.0, {"fx": "boom"})
+				print("BOT cut tower base at ", base)
+				step = 2
+		2:
+			if t > 5.0:
+				pl.pitch = 0.5
+				_shot("support_falling")
+				step = 3
+		3:
+			if t > 9.0:
+				_shot("support_after")
+				print("BOT support test done, falling nodes: ", get_tree().get_nodes_in_group("x").size())
 				get_tree().quit()

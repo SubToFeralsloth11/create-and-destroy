@@ -40,27 +40,6 @@ static func build_cell(b: CityBuilder, cx: int, cz: int) -> Array:
 		return []
 	return [verts, norms, cols, idx]
 
-static func build_prims(b: CityBuilder, p0: int, p1: int, origin: Vector3i) -> Array:
-	## Mesh of a prim range (a whole building) relative to origin; used for collapse proxies.
-	var verts := PackedVector3Array()
-	var norms := PackedVector3Array()
-	var cols := PackedColorArray()
-	var idx := PackedInt32Array()
-	for pi in range(p0, p1):
-		var o := pi * CityBuilder.STRIDE
-		if (b.prims[o + 8] >> 4) == Vox.F_AIR:
-			continue
-		var vol: int = (b.prims[o + 3] - b.prims[o]) * (b.prims[o + 4] - b.prims[o + 1]) * (b.prims[o + 5] - b.prims[o + 2])
-		if vol < 24:
-			continue
-		_tall(verts, norms, cols, idx, b.prims, o, -100000, -100000, 100000, 100000)
-	var off := Vector3(origin) * Vox.VS
-	for i in verts.size():
-		verts[i] -= off
-	if verts.is_empty():
-		return []
-	return [verts, norms, cols, idx]
-
 # ---------------------------------------------------------------- heightmap part
 
 static func _low(prims: PackedInt32Array, o: int, X0: int, Z0: int, top: PackedInt32Array, col: PackedInt32Array) -> void:

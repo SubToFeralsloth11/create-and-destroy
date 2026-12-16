@@ -67,7 +67,7 @@ const UPGRADES := [
 	{"id": "rate", "name": "Trigger Finger", "price": 2500, "growth": 2.0, "max": 8, "color": "4fb4ff", "desc": "+10% fire rate per level."},
 	{"id": "combo", "name": "Combo Keeper", "price": 5000, "growth": 2.4, "max": 6, "color": "d65cff", "desc": "Combos last longer and climb higher."},
 	{"id": "speed", "name": "Sneakers", "price": 1200, "growth": 1.9, "max": 6, "color": "5fa043", "desc": "+10% run speed per level."},
-	{"id": "fragile", "name": "Cheap Concrete", "price": 15000, "growth": 2.6, "max": 5, "color": "b0aca4", "desc": "Buildings collapse with less damage."},
+	{"id": "fragile", "name": "Cheap Concrete", "price": 15000, "growth": 2.6, "max": 5, "color": "b0aca4", "desc": "Buildings count as wrecked sooner (bigger bonuses, faster)."},
 ]
 
 # rebirth star perks (bought with Stars)
@@ -88,7 +88,7 @@ const RANKS := [
 const CHALLENGES := [
 	{"id": "voxels", "text": "Destroy %s voxels", "base": 4000, "stat": "voxels"},
 	{"id": "glass", "text": "Shatter %s glass voxels", "base": 600, "stat": "glass"},
-	{"id": "buildings", "text": "Collapse %s buildings", "base": 2, "stat": "buildings"},
+	{"id": "buildings", "text": "Wreck %s buildings", "base": 2, "stat": "buildings"},
 	{"id": "cars", "text": "Blow up %s vehicles", "base": 6, "stat": "cars"},
 	{"id": "people", "text": "Send %s people flying", "base": 12, "stat": "people"},
 	{"id": "combo", "text": "Reach a x%s combo", "base": 15, "stat": "combo"},

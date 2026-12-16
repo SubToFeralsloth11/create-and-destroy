@@ -466,7 +466,7 @@ func _tutorial() -> void:
 	var steps := [
 		["WELCOME TO THE CITY", "Everything here can be destroyed. Left-click to swing your sledgehammer."],
 		["EARN CHAOS", "Destruction earns Chaos. Chain it fast for combos. Press TAB to spend it on new weapons."],
-		["WRECK BUILDINGS", "Smash a building's ground floor and the whole thing comes down. Aim at one to see its health."],
+		["NOTHING FLOATS", "Every block needs support. Cut through a building and everything above breaks off and falls."],
 		["CREATE TOO", "Press X for Create mode: build with voxels and spawn props, structures and vehicles."],
 		["GET MOVING", "Press E near any car to drive it. Planes wait at the airport in the south-west."],
 	]
