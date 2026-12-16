@@ -296,30 +296,9 @@ func _feature_test(dt: float) -> void:
 			pl.yaw = PI
 			_front = pl.global_position + Basis(Vector3.UP, pl.yaw) * Vector3(0, 0, -9)
 			_front.y = game.world.ground_y(_front.x, _front.z, _front.y + 3.0)
-			var v := Vox.w2v(_front)
-			# wooden hut with a leafy roof to burn
-			game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, v.x - 8, Vox.WALK, v.z - 8, 16, 24, 16, Pal.WOOD)
-			game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, v.x - 10, Vox.WALK + 24, v.z - 10, 20, 6, 20, Pal.LEAF)
-			step = 1
+			step = 3
 			_ft_t = 0.0
-		1:
-			_aim_front(2.0)
-			a.weapon_id = "flamethrower"
-			a.trigger(true, false, false, pl.global_position + Vector3(0, 1.3, 0), pl.cam.global_position, -pl.cam.global_basis.z)
-			if _ft_t > 3.0:
-				a.trigger(false, false, false, Vector3.ZERO, Vector3.ZERO, Vector3.FORWARD)
-				_check("fire_spreads", game.fire.burning() > 0, "burning=%d" % game.fire.burning())
-				_shot("ft_fire")
-				step = 2
-				_ft_t = 0.0
-		2:
-			if _ft_t > 8.0:
-				_shot("ft_fire_later")
-				_check("fire_burns_blocks", game.fire.burning() > 0 or Save.stats.voxels > 200, "burning=%d voxels=%d" % [game.fire.burning(), Save.stats.voxels])
-				_front += Basis(Vector3.UP, pl.yaw) * Vector3(12, 0, 0)
-				step = 3
-				_ft_t = 0.0
-				_wi = 0
+			_wi = 0
 		3:
 			var ws := ["megahammer", "acid", "gravity_skip", "shock", "swarm"]
 			if _ft_t > 0.4 and _wi < ws.size():
@@ -477,7 +456,7 @@ func _restart_test(dt: float) -> void:
 			print("BOT restart test done: %d failures" % _fails)
 			get_tree().quit()
 
-## Looping sounds played as one-shots must end; held beams/flames must go quiet
+## Looping sounds played as one-shots must end; held beams must go quiet
 ## as soon as the player stops driving them (e.g. gets in a car).
 func _sfx_looping_count() -> int:
 	var n := 0
@@ -501,7 +480,6 @@ func _sfx_test(dt: float) -> void:
 			Sfx.play("laser", null, 0.0, 0.5, 0.08, 0.6)
 			_check("loop_oneshots_start", _sfx_looping_count() == 2, "n=%d" % _sfx_looping_count())
 			Save.owned["laser"] = 1
-			Save.owned["flamethrower"] = 1
 			pl.equip("laser")
 			t = 0.0
 			step = 1
@@ -515,19 +493,18 @@ func _sfx_test(dt: float) -> void:
 		2:
 			# no trigger this frame (as when the player is in a vehicle)
 			_check("beam_stops_without_trigger", not a.beam_on and a.beam_sound == null)
-			pl.equip("flamethrower")
+			t = 0.0
 			step = 3
 		3:
 			if t < 0.3:
-				_fire("flamethrower")
-			else:
-				pl.equip("laser")  # switch weapon while still "holding" fire
 				_fire("laser")
+			else:
+				_fire("hammer")  # switch weapon while still holding fire
 				t = 0.0
 				step = 4
 		4:
-			_fire("laser")
-			_check("flame_stops_on_switch", a._flame_snd == null)
+			_fire("hammer")
+			_check("beam_stops_on_switch", not a.beam_on and a.beam_sound == null)
 			step = 5
 		5:
 			if t > 1.8:

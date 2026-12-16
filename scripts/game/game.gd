@@ -16,7 +16,6 @@ var player: Player
 var crowd: Crowd
 var traffic: Traffic
 var creator: Creator
-var fire: Fire
 var events: Events
 var hud: Hud
 var vehicles: Array[Node] = []
@@ -58,9 +57,6 @@ func start_play() -> void:
 	creator = Creator.new()
 	add_child(creator)
 	creator.setup(self)
-	fire = Fire.new()
-	add_child(fire)
-	fire.setup(self)
 	events = Events.new()
 	add_child(events)
 	events.setup(self)
@@ -106,8 +102,6 @@ func _explode(pos: Vector3, radius: float, opts: Dictionary) -> Dictionary:
 	var big: bool = opts.get("big", false)
 	var samples := 70 if kind == "boom" else 16
 	var st := world.carve_sphere(pos, radius, samples, kind in ["boom", "pop", "laser"])
-	if fire and (kind == "boom" and radius >= 2.0 or opts.get("ignite", false)):
-		fire.ignite_area(pos, radius * 1.4, int(8 + radius * 4))
 	match kind:
 		"boom":
 			fx.explosion(pos, radius, big)

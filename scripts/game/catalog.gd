@@ -15,8 +15,6 @@ const WEAPONS := [
 		"mode": "rocket", "radius": 3.3, "cooldown": 0.85, "speed": 55.0},
 	{"id": "megahammer", "short": "M.HAMMER", "name": "Mega Hammer", "price": 30000, "color": "d9a830", "desc": "A hammer the size of a car. Every swing caves in a wall.",
 		"mode": "melee", "radius": 3.0, "cooldown": 0.6, "range": 5.0},
-	{"id": "flamethrower", "short": "FLAMER", "name": "Flamethrower", "price": 40000, "color": "ef8a2e", "desc": "Sets wood, trees and grass on fire. Fire spreads on its own!",
-		"mode": "flame", "radius": 0.6, "cooldown": 0.05, "range": 22.0},
 	{"id": "minigun", "short": "MINIGUN", "name": "Voxel Minigun", "price": 60000, "color": "f5cf3a", "desc": "18 rounds a second of pure erosion.",
 		"mode": "hitscan", "radius": 0.7, "cooldown": 0.055, "range": 220.0, "spread": 0.018},
 	{"id": "acid", "short": "ACID", "name": "Acid Launcher", "price": 70000, "color": "5cff7a", "desc": "Glowing globs that eat straight down through floors.",

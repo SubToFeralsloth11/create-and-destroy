@@ -15,7 +15,6 @@ const TIPS := [
 	"Titan Mode makes you six times bigger for twenty seconds.",
 	"Every city is generated: no two rebirths look the same.",
 	"Press T to skip time of day. The city glows at night.",
-	"Fire spreads through wood, trees and grass. Burn a tree's trunk and the top falls.",
 	"Watch for city events: frenzies, golden targets, supply drops and blimp hunts.",
 	"Supply drops let you try a locked weapon for 90 seconds.",
 	"Hold Space while falling with the Wingsuit to glide between rooftops.",

@@ -54,6 +54,11 @@ func load_game() -> void:
 	settings.merge(d.get("settings", {}), true)
 	for k in owned:
 		owned[k] = int(owned[k])
+	if owned.has("flamethrower"):  # removed weapon: refund it
+		owned.erase("flamethrower")
+		chaos += 40000.0
+		if equipped == "flamethrower":
+			equipped = "hammer"
 	for k in perks:
 		perks[k] = int(perks[k])
 

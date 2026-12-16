@@ -297,9 +297,6 @@ func _powers() -> void:
 		bits.append("GLIDING")
 	if game.events.trial_id != "":
 		bits.append("TRIAL %.0fs" % game.events.trial_left)
-	var burning: int = game.fire.burning()
-	if burning > 0:
-		bits.append("FIRE x%d" % burning)
 	power_lbl.text = "  ·  ".join(bits)
 
 func _hotbar() -> void:

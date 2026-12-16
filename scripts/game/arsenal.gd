@@ -61,9 +61,6 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 	if mode == "beam":
 		_beam(held, muzzle, aim_from, aim_dir)
 		return
-	if mode == "flame":
-		_flame(held, muzzle, aim_from, aim_dir)
-		return
 	if mode == "gravity":
 		_gravity_input(just, alt_just, aim_from, aim_dir)
 		return
@@ -221,14 +218,12 @@ func _process(dt: float) -> void:
 func _p__process(dt: float) -> void:
 	cooldown = maxf(cooldown - dt / maxf(Engine.time_scale, 0.05), 0.0)
 	_gravity_tick(dt)
-	# Held beams/flames/eyes stop the moment the player stops driving them this
+	# Held beams/eyes stop the moment the player stops driving them this
 	# frame (weapon switch, vehicle, create mode, wheel, menus), sound included.
 	var frame := Engine.get_process_frames()
 	var mode: String = def().mode
 	if beam_on and (_trig_frame != frame or mode != "beam"):
 		_beam(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
-	if _flame_snd and (_trig_frame != frame or mode != "flame"):
-		_flame(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 	if _eye_snd and _eye_frame != frame:
 		eyes(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 	if weapon_id != "gravity" and held_obj:
@@ -619,35 +614,6 @@ func _beam_flash(a: Vector3, b: Vector3, col: Color, dur: float, e: float) -> Me
 
 # ---------------------------------------------------------------- update 2 weapons
 
-var _flame_snd: AudioStreamPlayer3D
-var _flame_acc := 0.0
-
-func _flame(held: bool, muzzle: Vector3, from: Vector3, dir: Vector3) -> void:
-	if not held:
-		if _flame_snd:
-			_flame_snd.queue_free()
-			_flame_snd = null
-		return
-	if _flame_snd == null:
-		_flame_snd = Sfx.loop_player("wind", self, 2.0)
-		_flame_snd.pitch_scale = 0.7
-	_flame_snd.global_position = muzzle
-	for i in 3:
-		var sp := (dir + Vector3(randf_range(-0.12, 0.12), randf_range(-0.08, 0.12), randf_range(-0.12, 0.12))).normalized()
-		game.fx.puff(muzzle + sp * 0.5, sp * randf_range(12.0, 18.0), 0, randf_range(0.15, 0.35), randf_range(0.5, 0.9))
-	_flame_acc += get_process_delta_time()
-	if _flame_acc < 0.12:
-		return
-	_flame_acc = 0.0
-	var d := def()
-	var hit: Dictionary = game.world.raycast(from, dir, d.range)
-	var end: Vector3 = hit.point if hit.hit else from + dir * d.range
-	if hit.hit:
-		game.fire.ignite_area(hit.point, 1.4, 8)
-		game.explode(hit.point, d.radius * radius_mult(), {"fx": "laser", "sound": ""})
-	game.hit_entities(end, 3.0, 4.0)
-	game.crowd.scare(end, 14.0)
-
 func _acid_tick(p: Dictionary, dt: float) -> bool:
 	p["acc"] = p.get("acc", 0.0) + dt
 	p["life"] = p.get("life", 0.0) + dt
@@ -810,5 +776,5 @@ func eyes(on: bool, head: Vector3, from: Vector3, dir: Vector3) -> void:
 	if _eye_acc > 0.05:
 		_eye_acc = 0.0
 		if hit.hit:
-			game.explode(hit.point, 1.0 * radius_mult(), {"fx": "laser", "sound": "", "ignite": true})
+			game.explode(hit.point, 1.0 * radius_mult(), {"fx": "laser", "sound": ""})
 		game.hit_entities(end, 1.5, 8.0)
