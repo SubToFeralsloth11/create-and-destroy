@@ -28,7 +28,7 @@ var _pv := PackedVector3Array()
 var _pl := PackedFloat32Array()
 var _pmax := PackedFloat32Array()
 var _ps := PackedFloat32Array()
-var _pk := PackedByteArray()        # 0 fire, 1 smoke, 2 dust, 3 spark
+var _pk := PackedByteArray()        # 0 fire, 1 smoke, 2 dust, 3 spark, 4 acid
 var _pn := 0
 var _lights: Array[OmniLight3D] = []
 var _rings: Array = []
@@ -283,6 +283,7 @@ func _sim_puffs(dt: float) -> void:
 			1: v *= 1.0 - 1.5 * dt; v.y += 1.2 * dt
 			2: v *= 1.0 - 1.2 * dt; v.y += 0.3 * dt
 			3: v.y -= 20.0 * dt
+			4: v *= 1.0 - 2.0 * dt; v.y += 0.8 * dt
 		_pv[i] = v
 		_pp[i] += v * dt
 		var s: float
@@ -298,6 +299,9 @@ func _sim_puffs(dt: float) -> void:
 			2:
 				s = _ps[i] * (0.6 + f) * (1.0 - f * f)
 				col = Color(0.62, 0.58, 0.52, 0.0)
+			4:
+				s = _ps[i] * (0.7 + f * 0.6) * (1.0 - f * f)
+				col = Color(0.35, 1.0, 0.45, 1.2)
 			_:
 				s = _ps[i] * (1.0 - f)
 				col = Color(1.0, 0.8, 0.3, 3.0)

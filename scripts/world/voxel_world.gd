@@ -660,7 +660,7 @@ func buildings_near(mn: Vector3i, mx: Vector3i) -> Array[int]:
 					out.append(id)
 	return out
 
-func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictionary:
+func carve_sphere(center: Vector3, radius: float, max_samples := 80, scorch := false) -> Dictionary:
 	## Removes voxels in a sphere (radius in metres, scaled per material strength).
 	## Returns {removed, glass, samples: [[Vector3, Color]], buildings: {id: [total, base]}}
 	var cv := center / Vox.VS
@@ -707,7 +707,17 @@ func carve_sphere(center: Vector3, radius: float, max_samples := 80) -> Dictiona
 								continue
 							var dx := x + 0.5 - cv.x
 							var lim := r * strength[v]
-							if dx * dx + dyz > lim * lim:
+							var d2 := dx * dx + dyz
+							if d2 > lim * lim:
+								# blackened rim around the hole
+								if scorch and d2 < lim * lim * 1.7 and v != Pal.BEDROCK and v != Pal.CHARCOAL and v != Pal.BLACK and not Pal.is_glass(v) and (Vox.h3(x, y, z) & 3) != 0:
+									data[i] = Pal.CHARCOAL if (Vox.h3(z, x, y) & 1) == 0 else Pal.BLACK
+									changed = true
+									var sx := x - bx
+									var sy := y - by
+									var sz := z - bz
+									lo = Vector3i(mini(lo.x, sx), mini(lo.y, sy), mini(lo.z, sz))
+									hi = Vector3i(maxi(hi.x, sx), maxi(hi.y, sy), maxi(hi.z, sz))
 								continue
 							data[i] = 0
 							changed = true

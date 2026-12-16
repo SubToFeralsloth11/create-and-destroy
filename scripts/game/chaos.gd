@@ -58,7 +58,8 @@ func combo_mult() -> float:
 	return 1.0 + mini(combo, cap) * 0.1
 
 func multiplier() -> float:
-	return (1.0 + 0.25 * Save.level("mult")) * (1.0 + 0.2 * Save.perk("star_mult")) * (1.0 + 0.05 * Save.stars_total) * combo_mult()
+	var ev: float = game.events.mult if game and game.events else 1.0
+	return ev * (1.0 + 0.25 * Save.level("mult")) * (1.0 + 0.2 * Save.perk("star_mult")) * (1.0 + 0.05 * Save.stars_total) * combo_mult()
 
 func bump_combo(n := 1) -> void:
 	combo += n

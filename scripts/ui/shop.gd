@@ -105,7 +105,7 @@ func _refresh() -> void:
 			for w in Catalog.WEAPONS:
 				_item_card(w, "weapon")
 		"POWERS":
-			info.text = "Powers are always on once unlocked: Q dash, F slam, hold Space to jetpack, G titan."
+			info.text = "Powers are always on once unlocked: Q dash, F slam, hold Space to jetpack or glide, G titan, Y bullet time, hold J laser eyes."
 			for p in Catalog.POWERS:
 				_item_card(p, "power")
 		"VEHICLES":

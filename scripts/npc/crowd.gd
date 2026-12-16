@@ -179,6 +179,15 @@ func blast(p: Vector3, r: float, force: float) -> void:
 			Sfx.play("scream", p, -4.0, 1.0, 0.25)
 			_scream_cd = 1.2
 
+func scare(p: Vector3, r: float) -> void:
+	## Walkers near p run away (fire, sirens...).
+	for i in n:
+		if state[i] == WALK and pos[i].distance_to(p) < r:
+			state[i] = FLEE
+			timer[i] = _rng.randf_range(4.0, 7.0)
+			var away := pos[i] - p
+			yaw[i] = atan2(away.x, away.z)
+
 # ---------------------------------------------------------------- update
 
 func _process(dt: float) -> void:

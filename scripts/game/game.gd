@@ -16,6 +16,8 @@ var player: Player
 var crowd: Crowd
 var traffic: Traffic
 var creator: Creator
+var fire: Fire
+var events: Events
 var hud: Hud
 var vehicles: Array[Node] = []
 var paused := false
@@ -56,6 +58,12 @@ func start_play() -> void:
 	creator = Creator.new()
 	add_child(creator)
 	creator.setup(self)
+	fire = Fire.new()
+	add_child(fire)
+	fire.setup(self)
+	events = Events.new()
+	add_child(events)
+	events.setup(self)
 	VehicleSpawner.spawn_city_vehicles(self)
 	hud = Hud.new()
 	add_child(hud)
@@ -97,7 +105,9 @@ func _explode(pos: Vector3, radius: float, opts: Dictionary) -> Dictionary:
 	var kind: String = opts.get("fx", "boom")
 	var big: bool = opts.get("big", false)
 	var samples := 70 if kind == "boom" else 16
-	var st := world.carve_sphere(pos, radius, samples)
+	var st := world.carve_sphere(pos, radius, samples, kind in ["boom", "pop", "laser"])
+	if fire and (kind == "boom" and radius >= 2.0 or opts.get("ignite", false)):
+		fire.ignite_area(pos, radius * 1.4, int(8 + radius * 4))
 	match kind:
 		"boom":
 			fx.explosion(pos, radius, big)
@@ -125,6 +135,8 @@ func _explode(pos: Vector3, radius: float, opts: Dictionary) -> Dictionary:
 			var d := player.global_position.distance_to(pos)
 			player.shake(clampf(radius * 0.25 / maxf(d * 0.08, 1.0), 0.0, 1.0))
 	chaos.on_destroy(st, pos)
+	if events and kind != "suck":
+		events.blimp_hit(pos, radius)
 	if st.removed > 0:
 		_check_support(pos, radius, st)
 	return st
@@ -156,6 +168,8 @@ func pull_entities(pos: Vector3, radius: float, force: float) -> void:
 			v.blast(pos, -force * 0.3)
 
 func entity_at(pos: Vector3, r: float) -> bool:
+	if events and events.blimp_near(pos, r):
+		return true
 	for v in vehicles.duplicate():
 		if is_instance_valid(v) and not v.is_driven_by_player() and v.global_position.distance_to(pos) < r + v.size_radius() * 0.6:
 			return true

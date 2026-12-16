@@ -15,6 +15,10 @@ const TIPS := [
 	"Titan Mode makes you six times bigger for twenty seconds.",
 	"Every city is generated: no two rebirths look the same.",
 	"Press T to skip time of day. The city glows at night.",
+	"Fire spreads through wood, trees and grass. Burn a tree's trunk and the top falls.",
+	"Watch for city events: frenzies, golden targets, supply drops and blimp hunts.",
+	"Supply drops let you try a locked weapon for 90 seconds.",
+	"Hold Space while falling with the Wingsuit to glide between rooftops.",
 ]
 
 var menu: Control
@@ -152,6 +156,7 @@ func _open_help() -> void:
 		"Blast away a building's supports and everything above breaks off and falls. Wrecked buildings pay a huge bonus. Chain destruction quickly to build a combo multiplier.",
 		"Hijack any car (E), fly the planes at the airport, sail a boat in the harbour or spawn tanks and jets.",
 		"CREATE mode (X) lets you build with voxels and spawn barrels, towers, castles and ramps.",
+		"Random city events pop up every couple of minutes: Chaos frenzies, golden buildings, rampages, supply drops and blimp hunts.",
 		"Complete challenges for bonus Chaos. When you've earned enough, REBIRTH for Stars and a brand new city.",
 	]:
 		var l := UI.label("■  " + line, 18, UI.FG)

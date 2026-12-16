@@ -57,6 +57,12 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 	if mode == "beam":
 		_beam(held, muzzle, aim_from, aim_dir)
 		return
+	if mode == "flame":
+		_flame(held, muzzle, aim_from, aim_dir)
+		return
+	if mode == "gravity":
+		_gravity_input(just, alt_just, aim_from, aim_dir)
+		return
 	if alt_just and mode == "c4":
 		detonate_charges()
 	if cooldown > 0.0:
@@ -70,8 +76,10 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 	var r: float = d.radius * radius_mult()
 	match mode:
 		"melee":
-			var hit: Dictionary = game.world.raycast(aim_from, aim_dir, d.range + 1.5)
-			var p: Vector3 = hit.point if hit.hit else aim_from + aim_dir * d.range
+			# swing from the hero, not the (third-person) camera
+			var swing_from: Vector3 = game.player.global_position + Vector3(0, 1.2 * game.player.titan_scale, 0)
+			var hit: Dictionary = game.world.raycast(swing_from, aim_dir, d.range * game.player.titan_scale)
+			var p: Vector3 = hit.point if hit.hit else swing_from + aim_dir * d.range
 			game.hit_entities(p, 1.6, 9.0)
 			if hit.hit:
 				game.explode(p, r, {"fx": "hit", "sound": "hammer"})
@@ -98,6 +106,9 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 			var sd := (aim_dir + Vector3(_rng.randfn(0, d.spread), _rng.randfn(0, d.spread), _rng.randfn(0, d.spread))).normalized()
 			var hit: Dictionary = game.world.raycast(aim_from, sd, d.range)
 			Sfx.play("minigun", muzzle, -6.0, 1.0, 0.15)
+			var bt: float = game.events.ray_blimp(aim_from, sd, d.range)
+			if bt < (hit.dist if hit.hit else INF):
+				hit = {"hit": true, "point": aim_from + sd * bt}
 			_tracer(muzzle, hit.point if hit.hit else aim_from + sd * d.range)
 			if hit.hit:
 				game.explode(hit.point, r, {"fx": "hit", "sound": ""})
@@ -142,6 +153,18 @@ func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: 
 			_storm(target, r)
 		"orbital":
 			_orbital(target, r)
+		"acid":
+			_spawn("acid", muzzle, dir * d.speed + Vector3(0, 3.0, 0), r)
+			Sfx.play("throw", muzzle, -2.0, 1.4)
+		"swarm":
+			for i in 12:
+				get_tree().create_timer(i * 0.06).timeout.connect(func():
+					var side := Vector3(randf_range(-1, 1), randf_range(0.6, 1.4), randf_range(-1, 1)).normalized()
+					var m := _spawn("mini", muzzle, (dir + side * 0.9).normalized() * 26.0, r)
+					m["target"] = target + Vector3(randf_range(-3, 3), randf_range(0, 2), randf_range(-3, 3))
+					Sfx.play("rocket", muzzle, -6.0, 1.6))
+		"shock":
+			_shock(muzzle, dir, r)
 
 func _aim_point(from: Vector3, dir: Vector3, rng: float) -> Vector3:
 	var hit: Dictionary = game.world.raycast(from, dir, rng)
@@ -171,6 +194,8 @@ func _spawn(kind: String, pos: Vector3, vel: Vector3, r: float) -> Dictionary:
 		"drill": bm.size = Vector3(0.6, 0.6, 1.6); col = Color(0.77, 0.6, 0.42); e = 0.3
 		"ball": bm.size = Vector3(2.6, 2.6, 2.6); col = Color(0.36, 0.39, 0.42)
 		"tornado": bm.size = Vector3(2.0, 18.0, 2.0); col = Color(0.72, 0.68, 0.78)
+		"acid": bm.size = Vector3(0.35, 0.35, 0.35); col = Color(0.36, 1.0, 0.48); e = 3.0
+		"mini": bm.size = Vector3(0.15, 0.15, 0.5); col = Color(1.0, 0.25, 0.35); e = 2.0
 	mi.mesh = bm
 	mi.material_override = _glow_mat(col, e) if e > 0.0 else _glow_mat(col, 0.0)
 	mi.position = pos
@@ -190,7 +215,12 @@ func _process(dt: float) -> void:
 	Prof.add("arsenal", Time.get_ticks_usec() - _t)
 
 func _p__process(dt: float) -> void:
-	cooldown = maxf(cooldown - dt, 0.0)
+	cooldown = maxf(cooldown - dt / maxf(Engine.time_scale, 0.05), 0.0)
+	_gravity_tick(dt)
+	if weapon_id != "flamethrower" and _flame_snd:
+		_flame(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+	if weapon_id != "gravity" and held_obj:
+		_release(Vector3.ZERO)
 	for i in range(projectiles.size() - 1, -1, -1):
 		var p: Dictionary = projectiles[i]
 		if _step(p, dt):
@@ -206,6 +236,8 @@ func _step(p: Dictionary, dt: float) -> bool:
 	if p.stuck:
 		if kind == "blackhole":
 			return _blackhole_tick(p, dt)
+		if kind == "acid":
+			return _acid_tick(p, dt)
 		return false
 	match kind:
 		"drill": return _drill_tick(p, dt)
@@ -213,7 +245,7 @@ func _step(p: Dictionary, dt: float) -> bool:
 		"tornado": return _tornado_tick(p, dt)
 	var grav := 0.0
 	match kind:
-		"grenade", "c4", "nuke", "cluster", "bomblet": grav = 22.0
+		"grenade", "c4", "nuke", "cluster", "bomblet", "acid": grav = 22.0
 		"bomb": grav = 14.0
 		"pellet": grav = 4.0
 		"meteor": grav = 0.0
@@ -221,7 +253,18 @@ func _step(p: Dictionary, dt: float) -> bool:
 	var v: Vector3 = p.vel
 	var step := v * dt
 	var hit: Dictionary = w.raycast(p.pos, v, step.length() + 0.05) if step.length() > 0.0001 else {"hit": false}
-	var ent: bool = kind in ["bolt", "pellet", "rocket", "meteor", "bomb", "nuke"] and game.entity_at(p.pos, 1.3)
+	if kind == "mini":
+		var to: Vector3 = p.target - p.pos
+		var want := to.normalized() * 48.0
+		p.vel = p.vel.lerp(want, clampf(dt * (2.0 + p.t * 4.0), 0.0, 1.0))
+		v = p.vel
+		step = v * dt
+		hit = w.raycast(p.pos, v, step.length() + 0.05)
+		if randf() < 0.6:
+			game.fx.puff(p.pos, Vector3.ZERO, 1, 0.25, 0.5)
+		if to.length() < 1.0:
+			hit = {"hit": true, "point": p.pos}
+	var ent: bool = kind in ["bolt", "pellet", "rocket", "meteor", "bomb", "nuke", "mini"] and game.entity_at(p.pos, 1.3)
 	if kind == "rocket" or kind == "meteor":
 		if randf() < 0.8:
 			game.fx.puff(p.pos - v.normalized() * 0.6, -v * 0.05 + Vector3(randf() - 0.5, randf() - 0.5, randf() - 0.5), 0 if kind == "rocket" else 0, 0.35 if kind == "rocket" else 1.4, 0.25)
@@ -259,6 +302,12 @@ func _step(p: Dictionary, dt: float) -> bool:
 			"cluster":
 				_burst(hp + Vector3(0, 0.5, 0), p.r)
 				return true
+			"acid":
+				p.stuck = true
+				p.pos = hp
+				p.mi.position = hp
+				Sfx.play("glass", hp, -8.0, 0.5)
+				return false
 			_:
 				var big := kind == "meteor"
 				game.explode(hp, p.r, {"fx": "boom" if p.r > 1.5 else "pop", "big": big})
@@ -555,3 +604,197 @@ func _beam_flash(a: Vector3, b: Vector3, col: Color, dur: float, e: float) -> Me
 	mi.scale = Vector3(1, 1, len)
 	get_tree().create_timer(dur).timeout.connect(mi.queue_free)
 	return mi
+
+# ---------------------------------------------------------------- update 2 weapons
+
+var _flame_snd: AudioStreamPlayer3D
+var _flame_acc := 0.0
+
+func _flame(held: bool, muzzle: Vector3, from: Vector3, dir: Vector3) -> void:
+	if not held:
+		if _flame_snd:
+			_flame_snd.queue_free()
+			_flame_snd = null
+		return
+	if _flame_snd == null:
+		_flame_snd = Sfx.loop_player("wind", self, 2.0)
+		_flame_snd.pitch_scale = 0.7
+	_flame_snd.global_position = muzzle
+	for i in 3:
+		var sp := (dir + Vector3(randf_range(-0.12, 0.12), randf_range(-0.08, 0.12), randf_range(-0.12, 0.12))).normalized()
+		game.fx.puff(muzzle + sp * 0.5, sp * randf_range(12.0, 18.0), 0, randf_range(0.15, 0.35), randf_range(0.5, 0.9))
+	_flame_acc += get_process_delta_time()
+	if _flame_acc < 0.12:
+		return
+	_flame_acc = 0.0
+	var d := def()
+	var hit: Dictionary = game.world.raycast(from, dir, d.range)
+	var end: Vector3 = hit.point if hit.hit else from + dir * d.range
+	if hit.hit:
+		game.fire.ignite_area(hit.point, 1.4, 8)
+		game.explode(hit.point, d.radius * radius_mult(), {"fx": "laser", "sound": ""})
+	game.hit_entities(end, 3.0, 4.0)
+	game.crowd.scare(end, 14.0)
+
+func _acid_tick(p: Dictionary, dt: float) -> bool:
+	p["acc"] = p.get("acc", 0.0) + dt
+	p["life"] = p.get("life", 0.0) + dt
+	if randf() < 0.6:
+		game.fx.puff(p.pos + Vector3(randf_range(-0.6, 0.6), 0.2, randf_range(-0.6, 0.6)), Vector3(0, 1.5, 0), 4, 0.35, 0.8)
+	if p.acc > 0.22:
+		p.acc = 0.0
+		game.explode(p.pos + Vector3(randf_range(-0.4, 0.4), 0, randf_range(-0.4, 0.4)), p.r, {"fx": "suck", "sound": ""})
+		var below: float = game.world.ground_y(p.pos.x, p.pos.z, p.pos.y + 0.2)
+		p.pos.y = maxf(below, p.pos.y - 0.5)
+		p.mi.position = p.pos
+		if randf() < 0.3:
+			Sfx.play("glass", p.pos, -14.0, 0.4)
+	return p.life > 6.0
+
+func _shock(muzzle: Vector3, dir: Vector3, r: float) -> void:
+	Sfx.play("boom", muzzle, 2.0, 1.4)
+	game.shake(0.4)
+	game.fx.ring(muzzle + dir * 2.0, 6.0, 0.35)
+	for i in 6:
+		var dist := 2.5 + i * 3.0
+		var spread := 0.15 + i * 0.05
+		for s in [-1, 0, 1]:
+			var dd := dir.rotated(Vector3.UP, s * spread)
+			var p := muzzle + dd * dist
+			if game.world.is_solid_at(p) or i % 2 == 0:
+				game.explode(p, r * (1.0 + i * 0.25) * radius_mult(), {"fx": "pop", "sound": ""})
+		game.hit_entities(muzzle + dir * dist, 3.0 + i, 26.0)
+
+# ---- gravity gun
+
+var held_obj: Node3D
+var thrown: Array = []     # [node, time]
+
+func _gravity_input(grab: bool, drop: bool, from: Vector3, dir: Vector3) -> void:
+	if drop and held_obj:
+		_release(Vector3.ZERO)
+		return
+	if not grab or cooldown > 0.0:
+		return
+	cooldown = 0.3
+	if held_obj:
+		_release(dir * 55.0)
+		Sfx.play("dash", from, 4.0, 0.7)
+		game.shake(0.2)
+		return
+	# grab whatever is closest to the aim ray
+	var best: Node3D = null
+	var bd := 4.0
+	for v in game.vehicles:
+		if not is_instance_valid(v) or v.wrecked or v.is_driven_by_player():
+			continue
+		var to: Vector3 = v.global_position - from
+		var t := to.dot(dir)
+		if t < 0.0 or t > def().range:
+			continue
+		var miss: float = (from + dir * t).distance_to(v.global_position) - v.size_radius() * 0.5
+		if miss < bd:
+			bd = miss
+			best = v
+	if best == null:
+		for i in 16:
+			var car: Node = game.traffic.take_car_near(from + dir * (4.0 + i * 3.0), 3.5)
+			if car:
+				best = car
+				break
+	if best == null:
+		Sfx.play("error", null, -6.0)
+		return
+	held_obj = best
+	if held_obj is RigidBody3D:
+		held_obj.freeze = false
+		held_obj.sleeping = false
+		held_obj.gravity_scale = 0.0
+	Sfx.play("blackhole", held_obj.global_position, -4.0, 2.0)
+
+func _release(vel: Vector3) -> void:
+	var o := held_obj
+	held_obj = null
+	if not is_instance_valid(o):
+		return
+	if o is RigidBody3D:
+		o.gravity_scale = 1.0
+		o.linear_velocity = vel
+		o.angular_velocity = Vector3(randf_range(-3, 3), randf_range(-3, 3), randf_range(-3, 3))
+	if vel != Vector3.ZERO:
+		thrown.append([o, 0.0, vel])
+
+func _gravity_tick(dt: float) -> void:
+	if held_obj:
+		if not is_instance_valid(held_obj) or held_obj.wrecked:
+			held_obj = null
+		else:
+			var cam: Camera3D = game.player.cam
+			var target: Vector3 = cam.global_position - cam.global_basis.z * (7.0 + held_obj.size_radius())
+			if held_obj is RigidBody3D:
+				held_obj.linear_velocity = (target - held_obj.global_position) * 8.0
+				held_obj.angular_velocity *= 0.9
+			else:
+				held_obj.global_position = held_obj.global_position.lerp(target, clampf(dt * 8.0, 0.0, 1.0))
+			if randf() < 0.4:
+				game.fx.puff(held_obj.global_position, Vector3.ZERO, 4, 0.4, 0.4)
+	for i in range(thrown.size() - 1, -1, -1):
+		var th: Array = thrown[i]
+		var o: Node3D = th[0]
+		th[1] += dt
+		if not is_instance_valid(o) or th[1] > 5.0:
+			thrown.remove_at(i)
+			continue
+		var v: Vector3 = o.linear_velocity if o is RigidBody3D else th[2]
+		if not (o is RigidBody3D):
+			th[2].y -= 22.0 * dt
+			o.global_position += th[2] * dt
+		var hit: Dictionary = game.world.raycast(o.global_position, v, v.length() * dt * 2.0 + o.size_radius() * 0.6)
+		if hit.hit and v.length() > 8.0:
+			game.explode(hit.point, def().radius * radius_mult(), {"fx": "boom"})
+			o.blast(hit.point, 30.0)
+			if o.has_method("wreck"):
+				o.wreck()
+			elif o.has_method("crash"):
+				o.crash(hit.point, 40.0)
+			thrown.remove_at(i)
+
+# ---- laser eyes power
+
+var eye_beam: MeshInstance3D
+var _eye_snd: AudioStreamPlayer3D
+var _eye_acc := 0.0
+
+func eyes(on: bool, head: Vector3, from: Vector3, dir: Vector3) -> void:
+	if eye_beam == null:
+		eye_beam = MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.08, 0.08, 1.0)
+		eye_beam.mesh = bm
+		eye_beam.material_override = _glow_mat(Color(1.0, 0.1, 0.1), 8.0)
+		eye_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		eye_beam.top_level = true
+		add_child(eye_beam)
+	eye_beam.visible = on
+	if not on:
+		if _eye_snd:
+			_eye_snd.queue_free()
+			_eye_snd = null
+		return
+	if _eye_snd == null:
+		_eye_snd = Sfx.loop_player("laser", self, 0.0)
+		_eye_snd.pitch_scale = 1.4
+	_eye_snd.global_position = head
+	var hit: Dictionary = game.world.raycast(from, dir, 200.0)
+	var end: Vector3 = hit.point if hit.hit else from + dir * 200.0
+	var len := head.distance_to(end)
+	eye_beam.global_position = (head + end) * 0.5
+	if len > 0.01:
+		eye_beam.look_at(end, Vector3.UP if absf((end - head).normalized().y) < 0.99 else Vector3.RIGHT)
+	eye_beam.scale = Vector3(1.0 + randf() * 0.6, 1.0 + randf() * 0.6, len)
+	_eye_acc += get_process_delta_time()
+	if _eye_acc > 0.05:
+		_eye_acc = 0.0
+		if hit.hit:
+			game.explode(hit.point, 1.0 * radius_mult(), {"fx": "laser", "sound": "", "ignite": true})
+		game.hit_entities(end, 1.5, 8.0)

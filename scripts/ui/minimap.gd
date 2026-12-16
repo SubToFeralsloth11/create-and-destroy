@@ -86,6 +86,20 @@ func _p__draw() -> void:
 				var cp := origin + Vector2(rc.get_center()) * Vox.VS / PX * scale
 				draw_string(UI.bold(), cp - Vector2(40, 0), String(blk.landmark).replace("_", " ").to_upper(), HORIZONTAL_ALIGNMENT_CENTER, 80, 10, Color(1, 1, 1, 0.85))
 		draw_string(UI.heavy(), Vector2(16, 30), "CITY MAP", HORIZONTAL_ALIGNMENT_LEFT, -1, 22, Color.WHITE)
+	# event markers
+	if game.events:
+		var gt: Vector3 = game.events.golden_target()
+		if gt != Vector3.INF:
+			var gp := origin + Vector2(gt.x, gt.z) / PX * scale
+			gp = gp.clamp(Vector2(6, 6), size - Vector2(6, 6))
+			draw_circle(gp, 6.0 + sin(Time.get_ticks_msec() * 0.01) * 2.0, Color(1.0, 0.8, 0.2))
+		for b in game.events._blimps:
+			if is_instance_valid(b[0]) and b[1] > 0:
+				var bp: Vector2 = (origin + Vector2(b[0].position.x, b[0].position.z) / PX * scale).clamp(Vector2(6, 6), size - Vector2(6, 6))
+				draw_rect(Rect2(bp - Vector2(5, 3), Vector2(10, 6)), Color(1.0, 0.4, 0.6))
+		if game.events._crate and is_instance_valid(game.events._crate):
+			var cp: Vector2 = (origin + Vector2(game.events._crate.position.x, game.events._crate.position.z) / PX * scale).clamp(Vector2(6, 6), size - Vector2(6, 6))
+			draw_rect(Rect2(cp - Vector2(4, 4), Vector2(8, 8)), Color(0.4, 1.0, 0.5))
 	# player arrow
 	var pp := origin + tp * scale
 	var yaw: float = game.player.yaw

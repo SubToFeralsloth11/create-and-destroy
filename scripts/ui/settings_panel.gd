@@ -37,7 +37,7 @@ func setup(game: Node) -> void:
 	var keys := [
 		["WASD", "Move / drive"], ["Mouse", "Look and aim"], ["LMB", "Fire / place voxels"], ["RMB", "Detonate C4 / erase voxels"],
 		["Space", "Jump · jetpack (hold) · brake"], ["Shift", "Sprint"], ["Q", "Rocket dash"], ["F", "Ground slam (in air)"],
-		["G", "Titan mode"], ["E", "Enter / exit vehicle"], ["1-0, wheel", "Switch weapon / colour"], ["X", "Create mode"],
+		["G", "Titan mode"], ["Y", "Bullet time"], ["J (hold)", "Laser eyes"], ["Space (falling)", "Wingsuit glide"], ["Z / MMB", "Weapon wheel"], ["E", "Enter / exit vehicle"], ["1-0, wheel", "Switch weapon / colour"], ["X", "Create mode"],
 		["R", "Brush size · flip car"], ["TAB", "Arsenal / shop"], ["M (hold)", "City map"], ["V", "Camera view"],
 		["T", "Skip time of day"], ["H", "Horn"], ["Esc", "Pause"],
 	]

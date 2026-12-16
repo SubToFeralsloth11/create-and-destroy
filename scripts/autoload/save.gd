@@ -18,6 +18,7 @@ var stats := {"voxels": 0, "buildings": 0, "cars": 0, "people": 0, "planes": 0, 
 var challenges: Array = []   # [{id, goal, progress, reward}]
 var equipped := "hammer"
 var tutorial_done := false
+var trial_id := ""           # weapon on a temporary supply-drop trial (never saved)
 var settings := {
 	"sensitivity": 1.0, "fov": 75.0, "master": 0.8, "sfx": 0.9, "music": 0.5,
 	"view": 900.0, "render_scale": 0.85, "shadows": true, "ssao": false, "fullscreen": false, "show_fps": false,
@@ -57,9 +58,12 @@ func load_game() -> void:
 		perks[k] = int(perks[k])
 
 func save_game() -> void:
+	var owned_save := owned.duplicate()
+	if trial_id != "":
+		owned_save.erase(trial_id)
 	var d := {
 		"chaos": chaos, "run_chaos": run_chaos, "lifetime_chaos": lifetime_chaos, "stars": stars,
-		"stars_total": stars_total, "rebirths": rebirths, "city_seed": city_seed, "owned": owned,
+		"stars_total": stars_total, "rebirths": rebirths, "city_seed": city_seed, "owned": owned_save,
 		"perks": perks, "stats": stats, "challenges": challenges, "equipped": equipped,
 		"tutorial_done": tutorial_done, "settings": settings,
 	}
@@ -121,7 +125,7 @@ func _setup_input() -> void:
 		"camera": [KEY_V], "pause": [KEY_ESCAPE, KEY_P], "map": [KEY_M], "reload": [KEY_R], "horn": [KEY_H],
 		"slot1": [KEY_1], "slot2": [KEY_2], "slot3": [KEY_3], "slot4": [KEY_4], "slot5": [KEY_5],
 		"slot6": [KEY_6], "slot7": [KEY_7], "slot8": [KEY_8], "slot9": [KEY_9], "slot10": [KEY_0],
-		"weapon_wheel": [KEY_Z], "slot11": [KEY_MINUS], "slot12": [KEY_EQUAL], "time": [KEY_T],
+		"weapon_wheel": [KEY_Z], "bullet_time": [KEY_Y], "laser_eyes": [KEY_J], "slot11": [KEY_MINUS], "slot12": [KEY_EQUAL], "time": [KEY_T],
 	}
 	for a in keys:
 		if not InputMap.has_action(a):

@@ -47,6 +47,7 @@ func setup(g: Node) -> void:
 	_build_top_left()
 	_build_combo()
 	_build_challenges()
+	_build_event()
 	_build_hotbar()
 	_build_center()
 	minimap = Minimap.new()
@@ -144,6 +145,44 @@ func _build_combo() -> void:
 	banner_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(banner_box)
 
+var ev_box: PanelContainer
+var ev_title: Label
+var ev_detail: Label
+var ev_bar: ProgressBar
+var ev_prog: ProgressBar
+
+func _build_event() -> void:
+	ev_box = PanelContainer.new()
+	ev_box.add_theme_stylebox_override("panel", UI.box(Color(0.25, 0.12, 0.02, 0.85), UI.ACCENT2, 2, 10, 12))
+	ev_box.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	ev_box.position = Vector2(16, 150)
+	ev_box.custom_minimum_size = Vector2(300, 0)
+	root.add_child(ev_box)
+	var v := VBoxContainer.new()
+	ev_box.add_child(v)
+	ev_title = UI.label("", 20, UI.ACCENT2, UI.heavy())
+	v.add_child(ev_title)
+	ev_detail = UI.label("", 14, UI.FG)
+	ev_detail.autowrap_mode = TextServer.AUTOWRAP_WORD
+	v.add_child(ev_detail)
+	ev_prog = UI.bar(UI.GOOD, 8)
+	v.add_child(ev_prog)
+	ev_bar = UI.bar(UI.ACCENT, 5)
+	v.add_child(ev_bar)
+	ev_box.visible = false
+
+func _event_panel() -> void:
+	var e: Events = game.events
+	ev_box.visible = e.active()
+	if not e.active():
+		return
+	ev_title.text = "★ %s  ·  %ds" % [e.title, int(ceil(e.time_left))]
+	ev_detail.text = e.detail
+	ev_bar.value = e.time_left / e.duration
+	ev_prog.visible = e.kind in ["rampage", "blimps", "golden"]
+	if ev_prog.visible:
+		ev_prog.value = clampf(e.progress / maxf(e.goal, 0.001), 0.0, 1.0)
+
 func _build_challenges() -> void:
 	var pc := PanelContainer.new()
 	pc.add_theme_stylebox_override("panel", UI.box(Color(0.06, 0.08, 0.1, 0.62), UI.LINE, 2, 10, 12))
@@ -220,6 +259,7 @@ func _p__process(dt: float) -> void:
 	else:
 		rank_bar.value = 1.0
 	_powers()
+	_event_panel()
 	_hotbar()
 	_hint_t -= dt
 	if _hint_t <= 0.0:
@@ -249,6 +289,17 @@ func _powers() -> void:
 		bits.append("JET %d%%" % int(p.jet_fuel * 100))
 	if Save.level("dash") > 0:
 		bits.append("DASH " + ("READY" if p.dash_cd <= 0.0 else "%.1f" % p.dash_cd))
+	if Save.level("bullet_time") > 0:
+		bits.append("SLOW-MO %.0fs" % p.bt_t if p.bt_t > 0.0 else ("SLOW-MO [Y] " + ("READY" if p.bt_cd <= 0.0 else "%.0f" % p.bt_cd)))
+	if Save.level("laser_eyes") > 0:
+		bits.append("EYES [J]")
+	if p.gliding:
+		bits.append("GLIDING")
+	if game.events.trial_id != "":
+		bits.append("TRIAL %.0fs" % game.events.trial_left)
+	var burning: int = game.fire.burning()
+	if burning > 0:
+		bits.append("FIRE x%d" % burning)
 	power_lbl.text = "  ·  ".join(bits)
 
 func _hotbar() -> void:

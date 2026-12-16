@@ -85,6 +85,9 @@ func _process(dt: float) -> void:
 		return
 	if game == null or not game.is_loaded:
 		return
+	if "--featuretest" in OS.get_cmdline_user_args():
+		_feature_test(dt)
+		return
 	if "--supporttest" in OS.get_cmdline_user_args():
 		_support_test(dt)
 		return
@@ -252,3 +255,184 @@ func _support_test(dt: float) -> void:
 				_shot("support_after")
 				print("BOT support test done, falling nodes: ", get_tree().get_nodes_in_group("x").size())
 				get_tree().quit()
+
+# ---------------------------------------------------------------- feature test
+
+var _ft_t := 0.0
+var _ft_chaos := 0.0
+var _fails := 0
+var _front := Vector3.ZERO
+
+func _check(name: String, ok: bool, info := "") -> void:
+	print("BOT %s %s %s" % ["PASS" if ok else "FAIL", name, info])
+	if not ok:
+		_fails += 1
+
+func _aim_front(h := 2.0) -> void:
+	_aim_at(_front + Vector3(0, h, 0))
+
+func _wall(c: int) -> void:
+	## A fresh 8 m tall block wall in front of the player to test against.
+	var v := Vox.w2v(_front)
+	game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, v.x - 16, Vox.WALK, v.z - 2, 32, 32, 6, c)
+
+func _feature_test(dt: float) -> void:
+	t += dt
+	_ft_t += dt
+	var pl := game.player
+	var a := pl.arsenal
+	match step:
+		0:
+			for list in [Catalog.WEAPONS, Catalog.POWERS, Catalog.VEHICLES]:
+				for it in list:
+					Save.owned[it.id] = 1
+			game.events.next_in = 9999.0
+			pl.yaw = PI
+			_front = pl.global_position + Basis(Vector3.UP, pl.yaw) * Vector3(0, 0, -9)
+			_front.y = game.world.ground_y(_front.x, _front.z, _front.y + 3.0)
+			var v := Vox.w2v(_front)
+			# wooden hut with a leafy roof to burn
+			game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, v.x - 8, Vox.WALK, v.z - 8, 16, 24, 16, Pal.WOOD)
+			game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, v.x - 10, Vox.WALK + 24, v.z - 10, 20, 6, 20, Pal.LEAF)
+			step = 1
+			_ft_t = 0.0
+		1:
+			_aim_front(2.0)
+			a.weapon_id = "flamethrower"
+			a.trigger(true, false, false, pl.global_position + Vector3(0, 1.3, 0), pl.cam.global_position, -pl.cam.global_basis.z)
+			if _ft_t > 3.0:
+				a.trigger(false, false, false, Vector3.ZERO, Vector3.ZERO, Vector3.FORWARD)
+				_check("fire_spreads", game.fire.burning() > 0, "burning=%d" % game.fire.burning())
+				_shot("ft_fire")
+				step = 2
+				_ft_t = 0.0
+		2:
+			if _ft_t > 8.0:
+				_shot("ft_fire_later")
+				_check("fire_burns_blocks", game.fire.burning() > 0 or Save.stats.voxels > 200, "burning=%d voxels=%d" % [game.fire.burning(), Save.stats.voxels])
+				_front += Basis(Vector3.UP, pl.yaw) * Vector3(12, 0, 0)
+				step = 3
+				_ft_t = 0.0
+				_wi = 0
+		3:
+			var ws := ["megahammer", "acid", "gravity_skip", "shock", "swarm"]
+			if _ft_t > 0.4 and _wi < ws.size():
+				var id: String = ws[_wi]
+				if id != "gravity_skip":
+					if id == "megahammer":
+						pl.global_position = _front + Basis(Vector3.UP, pl.yaw) * Vector3(0, 0, 3.5) + Vector3(0, 0.3, 0)
+						pl.reset_physics_interpolation()
+					_wall(Pal.CONC)
+					var before: int = int(Save.stats.voxels)
+					_aim_front(3.0)
+					pl.equip(id)
+					a.cooldown = 0.0
+					var from := pl.cam.global_position
+					a.trigger(true, true, false, pl.global_position + Vector3(0, 1.3, 0), from, -pl.cam.global_basis.z)
+					_pending = [id, before]
+				_wi += 1
+				_ft_t = -2.0
+			elif _ft_t > 0.3 and _pending.size() > 0:
+				var gained := int(Save.stats.voxels) - int(_pending[1])
+				_check("weapon_" + _pending[0], gained > 0, "voxels=%d" % gained)
+				_shot("ft_" + _pending[0])
+				_pending = []
+			elif _wi >= ws.size() and _pending.is_empty():
+				step = 4
+				_ft_t = 0.0
+		4:
+			# gravity gun: spawn a car, grab it, throw it
+			if _ft_t < 0.1:
+				var car := VehicleSpawner.spawn(game, "sedan", pl.global_position + Basis(Vector3.UP, pl.yaw) * Vector3(0, 0.6, -9), pl.yaw)
+				_pending = [car]
+			elif _ft_t > 1.0 and _once("grab"):
+				_aim_at(_pending[0].global_position)
+				pl.equip("gravity")
+				a.cooldown = 0.0
+				a.trigger(false, true, false, Vector3.ZERO, pl.cam.global_position, -pl.cam.global_basis.z)
+				_check("gravity_grab", a.held_obj != null)
+			elif _ft_t > 2.5 and _once("throw"):
+				_shot("ft_gravity_hold")
+				pl.pitch = 0.0
+				a.cooldown = 0.0
+				a.trigger(false, true, false, Vector3.ZERO, pl.cam.global_position, -pl.cam.global_basis.z)
+				_check("gravity_throw", a.held_obj == null and a.thrown.size() > 0)
+			elif _ft_t > 4.0:
+				step = 5
+				_ft_t = 0.0
+				_pending = []
+		5:
+			# wingsuit
+			if _ft_t < 0.1:
+				pl.global_position += Vector3(0, 60, 0)
+				pl.reset_physics_interpolation()
+				pl.velocity = Vector3.ZERO
+				pl.pitch = -0.3
+				pl.jet_fuel = 0.0
+			elif _ft_t > 1.0 and _ft_t < 3.0:
+				Input.action_press("jump")
+			elif _ft_t >= 3.0 and _once("glide"):
+				_check("wingsuit_glide", pl.gliding, "vy=%.1f" % pl.velocity.y)
+				_shot("ft_wingsuit")
+				Input.action_release("jump")
+			elif _ft_t > 7.0:
+				step = 6
+				_ft_t = 0.0
+		6:
+			# bullet time + laser eyes
+			if _ft_t < 0.1:
+				Input.action_press("bullet_time")
+			elif _ft_t > 0.3 and _once("bt"):
+				Input.action_release("bullet_time")
+				_check("bullet_time", Engine.time_scale < 0.9, "scale=%.2f" % Engine.time_scale)
+				_aim_front(2.0)
+				Input.action_press("laser_eyes")
+			elif _ft_t > 1.0 and _once("eyes"):
+				_check("laser_eyes", a.eye_beam != null and a.eye_beam.visible)
+				_shot("ft_eyes_bullettime")
+				Input.action_release("laser_eyes")
+			elif _ft_t > 3.0:
+				step = 7
+				_ft_t = 0.0
+				_wi = 0
+		7:
+			var kinds := ["frenzy", "golden", "rampage", "supply", "blimps"]
+			if _wi < kinds.size() and _ft_t > 0.5:
+				var k: String = kinds[_wi]
+				game.events.start(k)
+				var ok: bool = game.events.active() and game.events.kind == k
+				if k == "frenzy":
+					ok = ok and game.chaos.multiplier() >= 3.0
+				_check("event_" + k, ok, game.events.detail)
+				_pending = [k]
+				_wi += 1
+				_ft_t = -1.5
+			elif _ft_t > 0.0 and _pending.size() > 0:
+				var k: String = _pending[0]
+				_check("event_panel_" + k, game.hud.ev_box.visible)
+				_shot("ft_event_" + k)
+				if k == "supply" and game.events._crate:
+					Save.owned.erase("orbital")
+					game.events._crate.position = pl.global_position + Vector3(0, 0.2, 0)
+					game.events._tick_crate(0.016)
+					_check("supply_trial", game.events.trial_id != "" and Save.level(game.events.trial_id) > 0, game.events.trial_id)
+				if k == "blimps":
+					var b: Array = game.events._blimps[0]
+					for i in 3:
+						game.explode(b[0].position, 3.0, {"fx": "boom"})
+					_check("blimp_shot", b[1] <= 0 and game.events.progress >= 1.0, "hp=%d" % b[1])
+				_pending = []
+			elif _wi >= kinds.size() and _pending.is_empty() and _ft_t > 0.5:
+				_shot("ft_final")
+				print("BOT feature test done: %d failures" % _fails)
+				get_tree().quit()
+
+var _wi := 0
+var _pending: Array = []
+var _done_once := {}
+
+func _once(n: String) -> bool:
+	if _done_once.has(n):
+		return false
+	_done_once[n] = true
+	return true

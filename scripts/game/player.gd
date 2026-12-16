@@ -31,7 +31,11 @@ var creating := false
 var build_color := 0
 var build_size := 2
 var shake_amt := 0.0
-var _look_t := 0.0   # seconds since the mouse last moved (vehicle camera auto-follow)
+var _look_t := 0.0
+var gliding := false
+var bt_t := 0.0       # bullet time left (real seconds)
+var bt_cd := 0.0
+var eyes_on := false   # seconds since the mouse last moved (vehicle camera auto-follow)
 var _shape: CollisionShape3D
 var _jet_snd: AudioStreamPlayer3D
 var _prev_on_floor := true
@@ -156,7 +160,7 @@ func _p__physics_process(dt: float) -> void:
 	if dash_t > 0.0:
 		dash_t -= dt
 	else:
-		hv = hv.lerp(wish * speed, clampf(accel * dt, 0.0, 1.0))
+		hv = hv.lerp(wish * speed * time_comp(), clampf(accel * dt * time_comp(), 0.0, 1.0))
 	velocity.x = hv.x
 	velocity.z = hv.z
 	# vertical
@@ -182,6 +186,16 @@ func _p__physics_process(dt: float) -> void:
 	elif on_floor:
 		jet_fuel = minf(jet_fuel + dt * 0.35, 1.0)
 	_jet_sound(jetting)
+	# wingsuit glide
+	gliding = false
+	if Save.level("wingsuit") > 0 and not on_floor and not jetting and Input.is_action_pressed("jump") and air_time > 0.35 and velocity.y < 0.0 and titan_scale <= 1.0:
+		gliding = true
+		var look := -(Basis(Vector3.UP, yaw) * Basis(Vector3.RIGHT, minf(pitch, 0.2))).z
+		var flat := Vector3(look.x, 0, look.z).normalized()
+		var spd := clampf(22.0 - look.y * 20.0, 12.0, 34.0)
+		velocity.x = lerpf(velocity.x, flat.x * spd, dt * 2.0)
+		velocity.z = lerpf(velocity.z, flat.z * spd, dt * 2.0)
+		velocity.y = maxf(velocity.y, -2.5 + minf(look.y, 0.0) * 18.0)
 	# dash
 	dash_cd = maxf(dash_cd - dt, 0.0)
 	if Input.is_action_just_pressed("power") and Save.level("dash") > 0 and dash_cd <= 0.0:
@@ -293,6 +307,12 @@ func _p__process(dt: float) -> void:
 			equip(owned[k])
 	if Input.is_action_just_pressed("titan") and Save.level("titan") > 0 and titan_t <= 0.0:
 		_set_titan(true)
+	_bullet_time(dt)
+	var eyes: bool = Input.is_action_pressed("laser_eyes") and Save.level("laser_eyes") > 0 and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	if eyes or eyes_on:
+		eyes_on = eyes
+		var head := get_global_transform_interpolated().origin + Vector3(0, 1.5 * titan_scale, 0) + Basis(Vector3.UP, yaw) * Vector3(0, 0, -0.2)
+		arsenal.eyes(eyes, head, cam.global_position, -cam.global_basis.z)
 	if Input.is_action_just_pressed("interact"):
 		var v: Node = game.nearest_vehicle(global_position, 5.0)
 		if v:
@@ -400,3 +420,23 @@ func _vehicle_camera(dt: float) -> void:
 	arm.spring_length = dist
 	arm.position = Vector3.ZERO
 	_apply_shake(dt)
+
+func _bullet_time(dt: float) -> void:
+	var real := dt / maxf(Engine.time_scale, 0.05)
+	bt_cd = maxf(bt_cd - real, 0.0)
+	if Input.is_action_just_pressed("bullet_time") and Save.level("bullet_time") > 0 and bt_cd <= 0.0 and bt_t <= 0.0:
+		bt_t = 6.0
+		bt_cd = 20.0
+		Sfx.play("rebirth", null, -4.0, 0.5)
+		game.banner("BULLET TIME", "")
+	if bt_t > 0.0:
+		bt_t -= real
+		Engine.time_scale = 0.3 if bt_t > 0.0 else 1.0
+		AudioServer.playback_speed_scale = Engine.time_scale
+		game.env.env.adjustment_saturation = 0.45 if bt_t > 0.0 else 1.12
+		if bt_t <= 0.0:
+			bt_t = 0.0
+
+func time_comp() -> float:
+	## Player-only speed compensation while bullet time slows the world.
+	return 1.0 / maxf(Engine.time_scale, 0.05) if bt_t > 0.0 else 1.0
