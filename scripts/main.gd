@@ -51,11 +51,7 @@ func _ready() -> void:
 # ---------------------------------------------------------------- menu
 
 func to_menu() -> void:
-	get_tree().paused = false
-	if game:
-		game.queue_free()
-		game = null
-		Game.inst = null
+	_end_game()
 	if loading:
 		loading.queue_free()
 		loading = null
@@ -255,13 +251,29 @@ func _process(dt: float) -> void:
 					layer.queue_free())
 				loading = null
 
-func rebirth_restart(stars: int) -> void:
+## Frees the running game. A supply-drop trial weapon is never kept past it.
+func _end_game() -> void:
 	get_tree().paused = false
+	Sfx.stop_all()
+	if Save.trial_id != "":
+		Save.owned.erase(Save.trial_id)
+		if Save.equipped == Save.trial_id:
+			Save.equipped = "hammer"
+		Save.trial_id = ""
 	if game:
 		game.queue_free()
 		game = null
+		Game.inst = null
+
+func rebirth_restart(stars: int) -> void:
+	restart_city("REBIRTH!  +%d STARS" % stars)
+
+## Rebuilds Save.city_seed from scratch behind the loading screen (all destruction undone).
+func restart_city(title: String) -> void:
+	_end_game()
+	Sfx.stop_music()
 	_build_loading()
-	_load_lbl.text = "REBIRTH!  +%d STARS" % stars
+	_load_lbl.text = title
 	_stage = "wait"
 	var t := get_tree().create_timer(1.6)
 	t.timeout.connect(func():

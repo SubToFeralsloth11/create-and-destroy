@@ -91,6 +91,12 @@ func _process(dt: float) -> void:
 	if "--supporttest" in OS.get_cmdline_user_args():
 		_support_test(dt)
 		return
+	if "--restarttest" in OS.get_cmdline_user_args():
+		_restart_test(dt)
+		return
+	if "--sfxtest" in OS.get_cmdline_user_args():
+		_sfx_test(dt)
+		return
 	t += dt
 	frames += 1
 	ft += dt
@@ -425,6 +431,108 @@ func _feature_test(dt: float) -> void:
 			elif _wi >= kinds.size() and _pending.is_empty() and _ft_t > 0.5:
 				_shot("ft_final")
 				print("BOT feature test done: %d failures" % _fails)
+				get_tree().quit()
+
+## Pause menu RESTART CITY then NEW GAME, pressing the real buttons and dialogs.
+var _rt_game: Game
+var _rt_v := Vector3i.ZERO
+var _rt_seed := 0
+
+func _press_menu(text: String) -> void:
+	var pm := game.hud.pause
+	pm.open()
+	for b in pm.panel.get_children():
+		if b is Button and b.text == text:
+			b.pressed.emit()
+	pm._dialog.get_ok_button().pressed.emit()
+
+func _restart_test(dt: float) -> void:
+	t += dt
+	if game == _rt_game:
+		return  # old game still being torn down / new one loading
+	match step:
+		0:
+			Save.add_chaos(12345.0)
+			Save.owned["rocket"] = 1
+			_rt_seed = Save.city_seed
+			_rt_v = Vox.w2v(game.player.global_position + Vector3(0, 0, -9))
+			_rt_v.y = Vox.WALK + 40
+			game.world.stamp(Vox.SH_BOX, Vox.F_SOLID, _rt_v.x, _rt_v.y, _rt_v.z, 4, 4, 4, Pal.WOOD)
+			_check("stamp_placed", game.world.get_voxel(_rt_v.x + 1, _rt_v.y + 1, _rt_v.z + 1) != 0)
+			_rt_game = game
+			_press_menu("RESTART CITY")
+			step = 1
+		1:
+			_check("restart_same_city", Save.city_seed == _rt_seed, "seed=%d" % Save.city_seed)
+			_check("restart_edits_gone", game.world.get_voxel(_rt_v.x + 1, _rt_v.y + 1, _rt_v.z + 1) == 0)
+			_check("restart_keeps_progress", Save.chaos >= 12345.0 and Save.level("rocket") == 1, "chaos=%d" % Save.chaos)
+			_check("restart_unpaused", not get_tree().paused and not game.hud.pause.visible)
+			_rt_game = game
+			_press_menu("NEW GAME")
+			step = 2
+		2:
+			_check("new_game_new_city", Save.city_seed != _rt_seed, "seed=%d" % Save.city_seed)
+			_check("new_game_wipes_progress", Save.chaos < 1.0 and Save.level("rocket") == 0 and Save.lifetime_chaos < 1.0, "chaos=%d" % Save.chaos)
+			_check("new_game_unpaused", not get_tree().paused and not game.hud.pause.visible)
+			print("BOT restart test done: %d failures" % _fails)
+			get_tree().quit()
+
+## Looping sounds played as one-shots must end; held beams/flames must go quiet
+## as soon as the player stops driving them (e.g. gets in a car).
+func _sfx_looping_count() -> int:
+	var n := 0
+	for p in Sfx.get_children():
+		if (p is AudioStreamPlayer3D or p is AudioStreamPlayer) and p.playing and p.stream is AudioStreamWAV and p.stream.loop_mode != AudioStreamWAV.LOOP_DISABLED and p.bus == "SFX":
+			n += 1
+	return n
+
+func _sfx_test(dt: float) -> void:
+	if not Sfx.is_ready:
+		if DisplayServer.get_name() == "headless" and Sfx._task < 0:
+			Sfx._generate_all()  # headless skips synthesis; the dummy driver still plays
+			Sfx.is_ready = true
+		return
+	t += dt
+	var pl := game.player
+	var a := pl.arsenal
+	match step:
+		0:
+			Sfx.play("blackhole", pl.global_position, -4.0, 2.0)
+			Sfx.play("laser", null, 0.0, 0.5, 0.08, 0.6)
+			_check("loop_oneshots_start", _sfx_looping_count() == 2, "n=%d" % _sfx_looping_count())
+			Save.owned["laser"] = 1
+			Save.owned["flamethrower"] = 1
+			pl.equip("laser")
+			t = 0.0
+			step = 1
+		1:
+			if t < 0.3:
+				_fire("laser")  # held beam, called every frame like the player does
+			else:
+				_check("beam_sound_on", a.beam_on and a.beam_sound != null)
+				t = 0.0
+				step = 2
+		2:
+			# no trigger this frame (as when the player is in a vehicle)
+			_check("beam_stops_without_trigger", not a.beam_on and a.beam_sound == null)
+			pl.equip("flamethrower")
+			step = 3
+		3:
+			if t < 0.3:
+				_fire("flamethrower")
+			else:
+				pl.equip("laser")  # switch weapon while still "holding" fire
+				_fire("laser")
+				t = 0.0
+				step = 4
+		4:
+			_fire("laser")
+			_check("flame_stops_on_switch", a._flame_snd == null)
+			step = 5
+		5:
+			if t > 1.8:
+				_check("loop_oneshots_end", _sfx_looping_count() == 0, "n=%d" % _sfx_looping_count())
+				print("BOT sfx test done: %d failures" % _fails)
 				get_tree().quit()
 
 var _wi := 0

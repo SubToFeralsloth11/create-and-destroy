@@ -1,10 +1,11 @@
 class_name PauseMenu
 extends Control
-## Esc menu: resume, settings, main menu, quit.
+## Esc menu: resume, restart city, new game, settings, main menu, quit.
 
 var game: Node
 var panel: VBoxContainer
 var settings: SettingsPanel
+var _dialog: ConfirmationDialog
 
 func setup(g: Node) -> void:
 	game = g
@@ -33,6 +34,16 @@ func setup(g: Node) -> void:
 	panel.add_child(UI.button("ARSENAL", func():
 		close()
 		game.hud.shop.open(), 22))
+	panel.add_child(UI.button("RESTART CITY", func():
+		_confirm("Rebuild city #%d from scratch?\nAll destruction is undone. Your Chaos, unlocks and Stars are kept." % Save.city_seed, func():
+			Save.save_game()
+			game.get_parent().restart_city("RESTARTING CITY #%d" % Save.city_seed)), 22))
+	panel.add_child(UI.button("NEW GAME", func():
+		_confirm("Start a new game in a brand new city?\nThis erases ALL progress: Chaos, unlocks, Stars and stats.", func():
+			Save.reset_all()
+			Save.city_seed = randi() % 1000000 + 1
+			Save.save_game()
+			game.get_parent().restart_city("NEW GAME  ·  CITY #%d" % Save.city_seed)), 22))
 	panel.add_child(UI.button("SETTINGS", func():
 		panel.visible = false
 		settings.visible = true, 22))
@@ -51,7 +62,22 @@ func setup(g: Node) -> void:
 		panel.visible = true)
 	c.add_child(settings)
 
+func _confirm(text: String, on_yes: Callable) -> void:
+	var d := ConfirmationDialog.new()
+	_dialog = d
+	d.dialog_text = text
+	d.ok_button_text = "YES"
+	d.cancel_button_text = "CANCEL"
+	add_child(d)
+	d.confirmed.connect(on_yes)
+	d.visibility_changed.connect(func():
+		if not d.visible:
+			d.queue_free())
+	d.popup_centered()
+
 func _process(_dt: float) -> void:
+	if is_instance_valid(_dialog) and _dialog.visible:
+		return  # Esc cancels the dialog, not the menu
 	if Input.is_action_just_pressed("pause") and not game.hud.shop.visible:
 		if visible:
 			if settings.visible:

@@ -12,6 +12,7 @@ var _music: AudioStreamPlayer
 var _music_name := ""
 var _rng := RandomNumberGenerator.new()
 var _task := -1
+var _stops := {}          # pooled player playing a looping stream -> stop time (msec)
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -55,13 +56,23 @@ func _process(_dt: float) -> void:
 			var n := _music_name
 			_music_name = ""
 			music(n)
+	if not _stops.is_empty():
+		var now := Time.get_ticks_msec()
+		for p in _stops.keys():
+			if now >= _stops[p]:
+				p.stop()
+				_stops.erase(p)
 
 # ---------------------------------------------------------------- playback
 
-func play(name: String, pos: Variant = null, vol_db := 0.0, pitch := 1.0, rand_pitch := 0.08) -> void:
+## One-shot from the pool. Looping streams (laser, blackhole...) stop after `hold`
+## seconds, or after one pass when `hold` is 0, so they never ring forever.
+func play(name: String, pos: Variant = null, vol_db := 0.0, pitch := 1.0, rand_pitch := 0.08, hold := 0.0) -> void:
 	if not is_ready or not sounds.has(name):
 		return
 	var pr := pitch * (1.0 + _rng.randf_range(-rand_pitch, rand_pitch))
+	var s: AudioStreamWAV = sounds[name]
+	var used: Node
 	if pos is Vector3:
 		var best: AudioStreamPlayer3D = null
 		for p in _pool3d:
@@ -70,11 +81,12 @@ func play(name: String, pos: Variant = null, vol_db := 0.0, pitch := 1.0, rand_p
 				break
 		if best == null:
 			best = _pool3d[_rng.randi() % _pool3d.size()]
-		best.stream = sounds[name]
+		best.stream = s
 		best.global_position = pos
 		best.volume_db = vol_db
 		best.pitch_scale = pr
 		best.play()
+		used = best
 	else:
 		var best: AudioStreamPlayer = null
 		for p in _pool2d:
@@ -83,10 +95,23 @@ func play(name: String, pos: Variant = null, vol_db := 0.0, pitch := 1.0, rand_p
 				break
 		if best == null:
 			best = _pool2d[0]
-		best.stream = sounds[name]
+		best.stream = s
 		best.volume_db = vol_db
 		best.pitch_scale = pr
 		best.play()
+		used = best
+	if s.loop_mode != AudioStreamWAV.LOOP_DISABLED:
+		_stops[used] = Time.get_ticks_msec() + int(1000.0 * (hold if hold > 0.0 else s.get_length() / pr))
+	else:
+		_stops.erase(used)
+
+## Silences every pooled one-shot (leaving a game, restarting).
+func stop_all() -> void:
+	for p in _pool3d:
+		p.stop()
+	for p in _pool2d:
+		p.stop()
+	_stops.clear()
 
 func loop_player(name: String, parent: Node, vol_db := 0.0) -> AudioStreamPlayer3D:
 	## A looping positional player owned by `parent` (engines, lasers). Starts once sounds exist.

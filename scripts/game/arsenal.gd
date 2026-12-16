@@ -51,7 +51,11 @@ func rate_mult() -> float:
 
 # ---------------------------------------------------------------- input from player
 
+var _trig_frame := -1
+var _eye_frame := -1
+
 func trigger(held: bool, just: bool, alt_just: bool, muzzle: Vector3, aim_from: Vector3, aim_dir: Vector3) -> void:
+	_trig_frame = Engine.get_process_frames()
 	var d := def()
 	var mode: String = d.mode
 	if mode == "beam":
@@ -217,8 +221,16 @@ func _process(dt: float) -> void:
 func _p__process(dt: float) -> void:
 	cooldown = maxf(cooldown - dt / maxf(Engine.time_scale, 0.05), 0.0)
 	_gravity_tick(dt)
-	if weapon_id != "flamethrower" and _flame_snd:
+	# Held beams/flames/eyes stop the moment the player stops driving them this
+	# frame (weapon switch, vehicle, create mode, wheel, menus), sound included.
+	var frame := Engine.get_process_frames()
+	var mode: String = def().mode
+	if beam_on and (_trig_frame != frame or mode != "beam"):
+		_beam(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+	if _flame_snd and (_trig_frame != frame or mode != "flame"):
 		_flame(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
+	if _eye_snd and _eye_frame != frame:
+		eyes(false, Vector3.ZERO, Vector3.ZERO, Vector3.ZERO)
 	if weapon_id != "gravity" and held_obj:
 		_release(Vector3.ZERO)
 	for i in range(projectiles.size() - 1, -1, -1):
@@ -577,7 +589,7 @@ func _orbital(target: Vector3, r: float) -> void:
 	var marker := _beam_flash(target + Vector3(0, 100, 0), target, Color(0.2, 0.7, 1.0), 1.5, 0.4)
 	marker.scale.x = 0.5
 	get_tree().create_timer(1.6).timeout.connect(func():
-		Sfx.play("laser", null, 6.0, 0.5)
+		Sfx.play("laser", null, 6.0, 0.5, 0.08, 2.6)
 		Sfx.play("boom_big", target, 6.0, 0.7)
 		game.flash_screen(0.6)
 		var beam := _beam_flash(target + Vector3(0, 160, 0), target + Vector3(0, -6, 0), Color(0.35, 0.8, 1.0), 2.6, 6.0)
@@ -766,6 +778,8 @@ var _eye_snd: AudioStreamPlayer3D
 var _eye_acc := 0.0
 
 func eyes(on: bool, head: Vector3, from: Vector3, dir: Vector3) -> void:
+	if on:
+		_eye_frame = Engine.get_process_frames()
 	if eye_beam == null:
 		eye_beam = MeshInstance3D.new()
 		var bm := BoxMesh.new()

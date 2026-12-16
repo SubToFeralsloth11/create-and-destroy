@@ -77,6 +77,7 @@ func reset_all() -> void:
 	chaos = 0.0; run_chaos = 0.0; lifetime_chaos = 0.0; stars = 0; stars_total = 0; rebirths = 0
 	city_seed = 1234; owned = {"hammer": 1, "car": 1}; perks = {}; challenges = []; equipped = "hammer"
 	tutorial_done = false
+	trial_id = ""
 	for k in stats:
 		stats[k] = 0
 	settings = s
